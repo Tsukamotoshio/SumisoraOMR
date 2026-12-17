@@ -148,7 +148,8 @@ class JianpuNote:
 
 @dataclass
 class JianpuSection:
-    """One ``NextPart``-delimited segment of a jianpu-ly document.
+    """One segment of a jianpu-ly document: a ``NextPart``-delimited part, or
+    the stretch of one after a time signature change inside it (``opens_part``).
 
     Only ``time_sig`` varies per section in real jianpu-ly output — title,
     composer, key and tempo are whole-document properties that appear once
@@ -171,6 +172,15 @@ class JianpuSection:
     # Which of the two survives is 6.2c's decision; this field only has to
     # make a file that uses the body syntax openable and writable again.
     repeats: list[dict] = field(default_factory=list)
+    # Whether this section begins a part: the file's first section and every
+    # one after ``NextPart``. A time signature line *inside* a part also opens
+    # a section (the parser keeps one meter per section), but that one carries
+    # on the same part, so the editor does not lay it out as a part sounding
+    # with the others (V2g). The serializer does not read it yet: it writes
+    # ``NextPart`` before every section after the first, so such a meter change
+    # comes back from a graphical edit as a second voice (known, not yet fixed:
+    # writing it without ``NextPart`` needs the part's lyric lines merged too).
+    opens_part: bool = True
 
 
 @dataclass

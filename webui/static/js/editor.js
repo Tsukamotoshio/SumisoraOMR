@@ -367,6 +367,10 @@ async function edDrawRenders(renders, { reload = true } = {}) {
   // 谱表——JianpuRender 本身没有"同一谱表多声部叠放"的概念（见 B9.3.1 spike
   // 结论），这是本项目自己在外层做的编排，不是改 fork 内部。
   edLayoutWidth = container.clientWidth;
+  // 阶段 V2g：多声部的各分段一起排版——先各自画好小节（layoutLater），再由 alignSystem
+  // 统一定断行和每小节的音列，同时起音的音上下对齐、各声部小节线落在同一 x。
+  // 声部内换拍号也会另开一个分段（opensPart 为 false），那不是同时发声的声部，不能对齐。
+  const together = renders.length > 1 && renders.every((r) => r.opensPart !== false);
   edRenderers = renders.map((render) => {
     const staff = document.createElement('div');
     staff.className = 'graphical-staff';
@@ -374,9 +378,13 @@ async function edDrawRenders(renders, { reload = true } = {}) {
     // 阶段 V2d：按 LilyPond 的规则排版、按面板宽度换行（fork 的 lineWidth，V2b–V2c′）。
     // 面板还没布局（宽 0）时给 0 = 不换行；它一有宽度，ResizeObserver 会按真实宽度重排。
     // 留住实例：阶段4.2 的播放高亮要对每个分段调它自己的 redraw(note, true)。
-    return new jr.JianpuSVGRender(
-      render, { noteHeight: Math.round(ED_NOTE_HEIGHT * edZoom), lineWidth: Math.floor(staff.clientWidth) }, staff);
+    return new jr.JianpuSVGRender(render, {
+      noteHeight: Math.round(ED_NOTE_HEIGHT * edZoom),
+      lineWidth: Math.floor(staff.clientWidth),
+      layoutLater: together,
+    }, staff);
   });
+  if (together) jr.JianpuSVGRender.alignSystem(edRenderers);   // 不换行（宽 0）时它什么也不做
   [container.scrollTop, stage.scrollTop] = scrollTops;
   edRestoreScrollAnchor(anchor);   // 重排以后像素位置对不上同一段音乐，再按块对一次
   edHighlighted = [];   // 实例全换了，上一轮记的"已高亮音符"作废

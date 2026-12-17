@@ -19,6 +19,8 @@ SOURCES = [
     'title=T\ncomposer=Someone\n6=D\n4/4\n4=90\n\n1 0 2 |\nNextPart\n4/4\n\n5 6 |\n',
     'title=T\n1=C\n4/4\n\n1 2 3 |\nL: one _ three\nL: 2. uno _ tres\n',
     'title=T\n1=C\n4/4\n\n1 2 |\nH: 一 二\n',
+    # a meter change inside the part: a section that does not open a part (V2g)
+    'title=T\n1=C\n4/4\n\n1 2 3 4 |\n3/4\n\n5 6 7 |\nNextPart\n4/4\n\n1 1 1 1 |\n',
 ]
 
 
@@ -142,3 +144,4 @@ def test_a_note_added_by_the_front_end_serializes_correctly():
         'duration': 0.5, 'duration_dots': 0, 'is_rest': False,
     })
     assert build_jianpu_ly_text_from_doc(jianpu_doc_from_dict(raw)).splitlines()[-1] == "1 q#5' |"
+

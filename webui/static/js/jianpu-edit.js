@@ -178,9 +178,14 @@ function cloneNote(note) {
  * 之后对文档的编辑会顺着引用改到栈里存的那份，撤销就还原不回去了。
  */
 function cloneSection(section) {
+  const src = section || {};
+  // 分段的其余字段（opens_part 等）原样带上：删掉再撤销回来的分段若丢了它们，
+  // 写回时就悄悄变了（声部内换拍号变成新声部、正文反复记号消失）。
   return {
-    time_sig: section && section.time_sig ? section.time_sig : '4/4',
-    measures: ((section && section.measures) || []).map((m) => m.map(cloneNote)),
+    ...src,
+    time_sig: src.time_sig ? src.time_sig : '4/4',
+    measures: (src.measures || []).map((m) => m.map(cloneNote)),
+    ...(src.repeats ? { repeats: src.repeats.map((item) => ({ ...item })) } : {}),
   };
 }
 

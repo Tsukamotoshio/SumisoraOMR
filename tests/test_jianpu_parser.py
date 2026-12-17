@@ -101,6 +101,13 @@ def test_nextpart_starts_a_new_section_and_resets_time_sig_tracking():
     assert len(doc.sections[1].measures) == 1
 
 
+def test_a_time_signature_inside_a_part_opens_a_section_that_continues_the_part():
+    body = '4/4\n\n1 2 3 4 |\n3/4\n\n5 6 7 |\nNextPart\n4/4\n\n1 1 1 1 |\n'
+    doc = parse_jianpu_ly_text(body)
+    assert [s.time_sig for s in doc.sections] == ['4/4', '3/4', '4/4']
+    assert [s.opens_part for s in doc.sections] == [True, False, True]
+
+
 def test_key_title_composer_tempo_are_document_level_not_per_section():
     # 2026-08-05 correction (docs/jianpu-ly-syntax.md §1.6): only time_sig
     # repeats after NextPart in real files; key/title/composer/tempo don't.

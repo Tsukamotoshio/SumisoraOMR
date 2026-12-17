@@ -337,6 +337,10 @@ class EditorService:
         # staff carries it, as only the first system of the PDF does (V2a).
         if renders:
             renders[0]['header'] = score_header(doc)
+        # Only sections that begin a part sound together and are laid out as one
+        # system (V2g); a time signature change inside a part opens a section too.
+        for render, section in zip(renders, doc.sections, strict=True):
+            render['opensPart'] = section.opens_part
         return renders
 
     def apply_doc(self, doc_raw: Any) -> dict:

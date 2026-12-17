@@ -393,7 +393,8 @@ def parse_jianpu_ly_text(body: str) -> JianpuDoc:
             reject_unclosed_repeats(word)
             reject_orphaned_marks()
             flush_pending_defensively()
-            current_section = JianpuSection(time_sig=text)
+            # 前面没有未结束的分段（开头或刚过 NextPart）才是新声部；否则是声部内换拍号。
+            current_section = JianpuSection(time_sig=text, opens_part=current_section is None)
             sections.append(current_section)
             continue
         if _LYRIC_LINE_RE.match(text):

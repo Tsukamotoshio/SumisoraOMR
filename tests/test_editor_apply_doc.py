@@ -114,6 +114,8 @@ def test_apply_doc_returns_renders_in_step_with_the_text(tmp_path):
         for s in rebuilt.sections
     ]
     expected[0]['header'] = score_header(rebuilt)   # the title block rides on the first staff
+    for render, section in zip(expected, rebuilt.sections, strict=True):
+        render['opensPart'] = section.opens_part      # which staves form one system (V2g)
     assert applied['renders'] == expected
 
 
@@ -350,3 +352,13 @@ def test_only_the_first_staff_carries_the_title_block(tmp_path):
     assert len(renders) == 2
     assert renders[0]['header'] == {'title': 'Two parts', 'composer': 'Someone'}
     assert 'header' not in renders[1]
+
+
+def test_renders_say_which_sections_open_a_part(tmp_path):
+    # The page lays out as one system only sections that sound together (V2g);
+    # a meter change inside a part opens a section that continues it.
+    service, path, _ = _service(tmp_path)
+    body = '4/4\n\n1 2 3 4 |\n3/4\n\n5 6 7 |\nNextPart\n4/4\n\n1 1 1 1 |\n'
+    out = service.graphical_render_data(body)
+    assert out['ok'], out
+    assert [r['opensPart'] for r in out['renders']] == [True, False, True]

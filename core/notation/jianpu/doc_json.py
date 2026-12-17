@@ -167,7 +167,7 @@ def _section_from_raw(raw: Any) -> JianpuSection:
             repeats.append({'at': at, 'token': token})
     repeats.sort(key=lambda item: item['at'])
     return JianpuSection(time_sig=str(raw.get('time_sig', '4/4')), measures=measures,
-                         repeats=repeats)
+                         repeats=repeats, opens_part=raw.get('opens_part', True) is not False)
 
 
 def jianpu_doc_from_dict(raw: Any) -> JianpuDoc:

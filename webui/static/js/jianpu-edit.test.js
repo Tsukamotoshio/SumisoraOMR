@@ -1276,6 +1276,19 @@ test('insert_section puts a section at the index asked for and delete_section is
   assert.deepEqual(reInverse, { type: 'insert_section', at: 1, section });
 });
 
+test('deleting a section and undoing it keeps the fields beyond its notes', () => {
+  // A meter change inside a part (opens_part false) restored as a new part, or a
+  // body repeat dropped, would change the file silently on the next write.
+  const doc = makeDoc();
+  doc.sections[1].opens_part = false;
+  doc.sections[1].repeats = [{ at: 0, token: 'R{' }, { at: 1, token: '}' }];
+  const inverse = applyCommand(doc, { type: 'delete_section', at: 1 });
+  applyCommand(doc, inverse);
+  assert.equal(doc.sections[1].opens_part, false);
+  assert.deepEqual(doc.sections[1].repeats, [{ at: 0, token: 'R{' }, { at: 1, token: '}' }]);
+  assert.notEqual(doc.sections[1].repeats, inverse.section.repeats, 'a copy, not the stack\'s own list');
+});
+
 test('insert_section appends when the index equals the section count', () => {
   const doc = makeDoc();
   applyCommand(doc, { type: 'insert_section', at: 2, section: blankSection('4/4') });
