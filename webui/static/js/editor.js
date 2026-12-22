@@ -363,6 +363,7 @@ async function edDrawRenders(renders, { reload = true } = {}) {
   const anchor = edScrollAnchor();
   const scrollLefts = [...container.querySelectorAll('.graphical-staff > div')].map((d) => d.scrollLeft);
   container.replaceChildren();
+  container.classList.remove('ed-system');
   // 阶段3.5：每个 NextPart 分段各自一个独立 renderer 实例，纵向堆叠成多行
   // 谱表——JianpuRender 本身没有"同一谱表多声部叠放"的概念（见 B9.3.1 spike
   // 结论），这是本项目自己在外层做的编排，不是改 fork 内部。
@@ -384,7 +385,11 @@ async function edDrawRenders(renders, { reload = true } = {}) {
       layoutLater: together,
     }, staff);
   });
-  if (together) jr.JianpuSVGRender.alignSystem(edRenderers);   // 不换行（宽 0）时它什么也不做
+  // 阶段 V2h：排成了系统，各声部的 SVG 就同尺寸、同坐标，各声部的行在里面交错成一个个
+  // 系统——叠放在一起（CSS 的 .ed-system）。各 staff 仍是容器的直接子元素：点击命中、
+  // 选区与光标都按 container.children[分段] 找它。不换行（宽 0）或没对上时它返回 false，
+  // 各声部照旧上下排开。
+  if (together && jr.JianpuSVGRender.alignSystem(edRenderers)) container.classList.add('ed-system');
   [container.scrollTop, stage.scrollTop] = scrollTops;
   edRestoreScrollAnchor(anchor);   // 重排以后像素位置对不上同一段音乐，再按块对一次
   edHighlighted = [];   // 实例全换了，上一轮记的"已高亮音符"作废

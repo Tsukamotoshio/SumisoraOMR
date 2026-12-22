@@ -144,6 +144,12 @@ button { font-family: inherit; cursor: default; }
 .graphical-container { max-width: 100%; overflow: auto; background: var(--card); border-radius: 8px; padding: 12px; }
 .graphical-container svg { display: block; }
 .graphical-staff + .graphical-staff { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--border); }
+/* 阶段 V2h：一个系统里的各声部共用一套坐标，谱表叠放在同一格里。只有画出来的东西接点击
+   （选区、光标、跳转闪烁这几块垫底的矩形除外），点空白处落到下面的声部或容器上。
+   行高取 max-content：auto 行会被拉成容器的高度，每个声部都被裁到视口里，整页就滚不动了。 */
+#ed-gr-container.ed-system { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: max-content; align-items: start; }
+#ed-gr-container.ed-system > .graphical-staff { grid-area: 1 / 1; margin: 0; padding: 0; border: 0; pointer-events: none; }
+#ed-gr-container.ed-system > .graphical-staff > div > svg *:not(.jp-sel-rect, .jp-caret, .jp-jump-flash) { pointer-events: auto; }
 /* 阶段5.2 选中态：垫在音符底下的色块。用既有的 accent-tint-2 令牌，深浅主题
    各自已经调好；不新造颜色，也就不会有哪个主题下漏配的问题。fill 走 CSS 而不
    是写死属性，是为了让它跟着主题切换走。 */
