@@ -453,10 +453,10 @@ def test_a_later_verse_carries_its_number_on_the_first_note_even_without_a_sylla
 
 def test_hanzi_verses_are_set_from_the_left_unless_they_are_written_with_gaps():
     full = _lyrics_of('1 2 3 4 |\nH: 春眠不觉')
-    assert [(x['text'], x.get('align')) for x in full] == [
+    assert [(x['text'], x.get('align')) for x in full or []] == [
         ('春', 'left'), ('眠', 'left'), ('不', 'left'), ('觉', 'left')]
     gaps = _lyrics_of('1 2 3 4 |\nL: 春 眠 _ 觉')
-    assert [(x['text'], x.get('align')) for x in gaps] == [('春', None), ('眠', 'left'), ('觉', None)]
+    assert [(x['text'], x.get('align')) for x in gaps or []] == [('春', None), ('眠', 'left'), ('觉', None)]
 
 
 def test_a_hyphen_with_no_note_after_it_is_part_of_the_text():
