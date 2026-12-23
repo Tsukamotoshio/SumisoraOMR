@@ -119,6 +119,10 @@ const ERROR_TOASTS = {
     one: 'w.ed.lint.crosses_barline_at', many: 'w.ed.lint.crosses_barline_n',
     blocked: 'w.ed.lint.export_blocked_crossing',
   },
+  'repeat-unpaired': {
+    one: 'w.ed.lint.repeat_unpaired_at', many: 'w.ed.lint.repeat_unpaired_n',
+    blocked: 'w.ed.lint.export_blocked_repeat',
+  },
   generic: { one: 'w.ed.lint.error_at', many: 'w.ed.lint.errors_toast', blocked: 'w.ed.lint.export_blocked' },
 };
 

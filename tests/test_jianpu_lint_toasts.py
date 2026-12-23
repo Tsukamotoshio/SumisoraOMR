@@ -24,7 +24,7 @@ def test_every_error_toast_renders_in_both_languages():
     # unfilled shows "{token}". The browser harness serves no strings table,
     # so the wording is pinned here.
     entries = _error_toasts()
-    assert {'generic', 'crosses-barline'} <= entries.keys(), entries.keys()
+    assert {'generic', 'crosses-barline', 'repeat-unpaired'} <= entries.keys(), entries.keys()
     catalog = merged_catalog()
     params = {'one': {'line': 7, 'token': '4.'}, 'many': {'n': 2}, 'blocked': {}}
     for code, keys in entries.items():
@@ -35,7 +35,8 @@ def test_every_error_toast_renders_in_both_languages():
                 out = catalog[key][lang]
                 for name, value in params[kind].items():
                     out = out.replace('{' + name + '}', str(value))
-                assert '{' not in out, f'{key} [{lang}] left a placeholder: {out}'
+                # a message may name the repeat brackets `R{` and `A{` themselves
+                assert not re.search(r'\{\w+\}', out), f'{key} [{lang}] left a placeholder: {out}'
 
 
 def test_every_error_the_linter_raises_has_fitting_words():

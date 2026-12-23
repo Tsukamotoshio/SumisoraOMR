@@ -63,7 +63,10 @@ const UNPRODUCED_WORD_RE = [
   /^,[0-7#b',]+$/,
   /^(KeepLength|angka|OnePage|NoBarNums|NoIndent|RaggedLast|NextScore|Unicode|PartMidi|WithStaff|SeparateTimesig)$/,
 ];
-// 需要“开括号词…闭括号词”整段透传的 🟡 语法（前/后倚音、连音组、反复跳跃）。
+// 反复：`R{` 反复两遍、`R3{` 反复 3 遍，`A{ 一房 | 二房 }` 是跳跃房。与 parser.py 的
+// _REPEAT_OPEN_RE 一致。括号里就是普通小节，照常逐词检查（阶段 6.2b-2）。
+const REPEAT_OPEN_RE = /^R([1-9][0-9]*)?\{$/;
+// 需要“开括号词…闭括号词”整段透传的 🟡 语法（前/后倚音、连音组）。
 const BRACKET_ANY_RE = /[[{]/;                      // 词内含 [ 或 {
 const BRACKET_CLOSE_RE = /[\]}]/;                   // 词内含 ] 或 }（自闭合词，如 g[#45]）
 const BRACKET_OPEN_SUFFIX_RE = /[[{]$/;             // 词尾是 [ 或 { （如 R4{、3[、g[）
@@ -166,8 +169,17 @@ function lintJianpuText(text) {
   // jianpu-ly 直接报 "barcheck fail: note crosses barline" 并退出——整个文件导不出 PDF。
   // 超拍/欠拍但恰好没有音越线的小节它照样放行（PDF 的小节线会落在它数出的位置）。
   // 弱起：从「整小节长 − 弱起长」开始数（jianpu-ly 的 setAnac）。null = 数不清了
-  // （遇到反复、连音这类括号段——它们在这里被整段跳过），这一分段余下的不再判断，免得误报。
+  // （遇到连音这类括号段——它们在这里被整段跳过），这一分段余下的不再判断，免得误报。
   let barPos = 0;
+  // 反复括号（6.2b-2），照 jianpu-ly 的 repeatStack：barPos 是开括号时的小节内位置，extra 是
+  // 括号里的内容除第一遍外还要再走几遍（`R{` 不计，`R3{` 是 2）。
+  // from 是跳跃房唱完要跳回去的位置（反复本体的开头），只有 `A{` 有。
+  let blocks = [];            // { house, barPos, extra, from, word }
+  let closedRepeat = null;    // 本分段最近收尾的反复本体——`A{` 前面没有它，jianpu-ly 会崩溃
+  let atBlockEdge = false;    // 本小节从反复括号边上开始（而不是从 `|` 或开头）……
+  let blockPos = null;        // ……以及那时的小节内位置；null = 数不清了
+  let startBarPos = 0;        // 本分段开头的小节内位置（弱起时不为 0），结尾要回到它
+  let shortAtBrace = null;    // 刚被括号截断、欠拍的那一段的警告，先扣着（见 flushMeasure）
 
   // 力度与渐强渐弱，规则与 core/notation/jianpu/parser.py 相同，每一条都是把写法
   // 拿真实 jianpu-ly + LilyPond 渲染、逐像素对比得出的，不是看警告文字推断的：
@@ -229,12 +241,22 @@ function lintJianpuText(text) {
     }
   }
 
-  function flushMeasure(endWord) {
+  // atBrace：这一小节是被反复括号截断的，不是被 `|` 结束的。反复可以在小节中间开始或结束
+  // （`R{ 1 1 1 } A{ 2 | 3 }`：两个房子各自把同一小节补满），所以括号后接着数剩下的拍数，
+  // 被括号截断又欠拍的一段先不报，记在 shortAtBrace 里：后面接着有音时，下一段的拍数会
+  // 对不上；不会再补的地方（`|`、换拍号、房子唱完跳回去、分段结束）由 reportShort 按位置判断。
+  // 位置数不清的（前面有连音等）那一段不知道该有几拍，不查。
+  function flushMeasure(endWord, atBrace = false) {
+    const unknownStart = atBlockEdge && blockPos === null;
+    const startPos = atBlockEdge && blockPos !== null ? blockPos : 0;
+    atBlockEdge = false;
+    blockPos = null;
     if (measureStartWord === null) return;
     if (measureHasNote) {
-      const expected = pendingAnacrusisUnits !== null ? pendingAnacrusisUnits : timesigUnits;
-      if (measureUnits !== expected) {
-        diagnostics.push({
+      shortAtBrace = null;
+      const expected = pendingAnacrusisUnits !== null ? pendingAnacrusisUnits : timesigUnits - startPos;
+      if (measureUnits !== expected && !unknownStart) {
+        const diagnostic = {
           severity: 'warning',
           code: 'measure-mismatch',
           start: measureStartWord.offset,
@@ -243,13 +265,76 @@ function lintJianpuText(text) {
           col: measureStartWord.col,
           messageKey: 'w.ed.lint.measure_mismatch',
           params: { got: (measureUnits / 16).toString(), expected: (expected / 16).toString() },
-        });
+        };
+        if (atBrace && measureUnits < expected) shortAtBrace = diagnostic;
+        else diagnostics.push(diagnostic);
       }
     }
     pendingAnacrusisUnits = null;
     measureUnits = 0;
     measureHasNote = false;
     measureStartWord = null;
+  }
+
+  function repeatError(w) {
+    pushAt(w, 'error', 'repeat-unpaired', 'w.ed.lint.repeat_unpaired_at', { token: w.text });
+  }
+
+  // 音乐从这里跳回（或结束）时小节内位置应当是 target；不是，就是刚才那一段欠了拍。
+  function reportShort(target) {
+    if (shortAtBrace && barPos !== null && target !== null && barPos !== target) diagnostics.push(shortAtBrace);
+    shortAtBrace = null;
+  }
+
+  // 分段结束。反复段一直开到末尾：jianpu-ly 报 "Unterminated repeat" 并退出；最后一小节
+  // 没补满（弱起的拍数算在内）：它报 "Incomplete bar" 并退出。
+  function closeRepeats() {
+    if (!blocks.length) reportShort(startBarPos);
+    shortAtBrace = null;
+    for (const block of blocks) repeatError(block.word);
+    blocks = [];
+    closedRepeat = null;
+    atBlockEdge = false;
+    blockPos = null;
+  }
+
+  /** `R{`、`A{`、`}`，以及 `A{ }` 里分隔两个房子的 `|`。返回 false 表示不是反复记号。 */
+  function repeatWord(w) {
+    const word = w.text;
+    const top = blocks[blocks.length - 1];
+    const open = REPEAT_OPEN_RE.exec(word);
+    if (word === '|') {
+      if (!top || !top.house) return false;
+      flushMeasure(w, true);
+      reportShort(top.from);
+      barPos = top.barPos;         // 每个房子都从反复本体结束的地方接着数
+    } else if (open || word === 'A{') {
+      if (!open && !closedRepeat) { repeatError(w); barPos = null; } else {
+        pushAt(w, 'info', 'unproduced-syntax', 'w.ed.lint.unproduced');
+      }
+      flushMeasure(w, true);
+      const extra = open && open[1] ? Number(open[1]) - 1 : 0;
+      // `R3{` 的位置已按遍数累加，不是跳回去时的位置，房子的拍数就不拿它比了
+      const from = !open && closedRepeat && !closedRepeat.extra ? closedRepeat.barPos : null;
+      blocks.push({ house: !open, barPos, extra, from, word: w });
+    } else if (word === '}') {
+      flushMeasure(w, true);
+      if (!top) { repeatError(w); barPos = null; } else {
+        blocks.pop();
+        pushAt(w, 'info', 'unproduced-syntax', 'w.ed.lint.unproduced');
+        if (!top.house) {
+          closedRepeat = top;
+          if (barPos !== null && top.barPos !== null) {
+            const length = (barPos - top.barPos + timesigUnits) % timesigUnits;
+            barPos = (barPos + length * top.extra) % timesigUnits;
+          } else barPos = null;
+        }
+      }
+    } else return false;
+    atBlockEdge = true;
+    blockPos = barPos;
+    measureStartWord = null;       // 下一小节从括号后的第一个内容词算起
+    return true;
   }
 
   for (let i = 0; i < words.length; i++) {
@@ -277,17 +362,21 @@ function lintJianpuText(text) {
       continue;
     }
 
+    if (repeatWord(w)) continue;
     if (word === '|') {
       flushMeasure(w);
+      reportShort(0);       // `}` 后面紧跟着 `|`：小节到此为止，欠的拍补不上了
       measureStartWord = words[i + 1] || null;
       continue;
     }
     if (word === 'NextPart') {
       flushMeasure(w);
       endOfPart();
+      closeRepeats();
       timesigUnits = 64;
       pendingAnacrusisUnits = null;
       barPos = 0;
+      startBarPos = 0;
       measureStartWord = words[i + 1] || null;
       continue;
     }
@@ -304,9 +393,13 @@ function lintJianpuText(text) {
       const tm = TIMESIG_RE.exec(word);
       if (tm) {
         endOfPart();   // 拍号行开启新分段，同 parser.py（开头或紧跟 NextPart 时是空操作）
+        reportShort(0);
+        atBlockEdge = false;     // 新拍号从小节开头数起，与前面括号截在哪里无关
+        blockPos = null;
         timesigUnits = 64 * Number(tm[1]) / Number(tm[2]);
         pendingAnacrusisUnits = tm[3] ? (ANACRUSIS_UNITS[tm[3]] ?? null) : null;
         barPos = pendingAnacrusisUnits !== null ? timesigUnits - pendingAnacrusisUnits : 0;
+        startBarPos = barPos;
       }
       continue;
     }
@@ -386,6 +479,7 @@ function lintJianpuText(text) {
   }
   if (words.length) flushMeasure(words[words.length - 1]);
   endOfPart();
+  closeRepeats();
 
   return { diagnostics };
 }

@@ -445,6 +445,14 @@ WEBUI_STRINGS: dict[str, dict[str, str]] = {
     "w.ed.lint.export_blocked_crossing": {
         "zh": "有音越过了小节线，jianpu-ly 无法导出这份谱——请先修正那一小节的拍数",
         "en": "A note runs across a barline, so jianpu-ly cannot export this score — fix the beats of that measure first"},
+    "w.ed.lint.repeat_unpaired_at": {
+        "zh": "第 {line} 行：反复记号 “{token}” 没有配对（R{ 要有 } 收尾，A{ 要跟在反复段后面），jianpu-ly 会拒绝导出",
+        "en": "Line {line}: the repeat mark “{token}” is unpaired (R{ needs a closing }, A{ must follow a repeat); jianpu-ly will refuse to export"},
+    "w.ed.lint.repeat_unpaired_n": {"zh": "{n} 个反复记号没有配对，jianpu-ly 会拒绝导出",
+                                    "en": "{n} repeat marks are unpaired; jianpu-ly will refuse to export"},
+    "w.ed.lint.export_blocked_repeat": {
+        "zh": "有反复记号没有配对，jianpu-ly 无法导出这份谱——请先补上或删掉它",
+        "en": "A repeat mark is unpaired, so jianpu-ly cannot export this score — complete or remove it first"},
 }
 
 

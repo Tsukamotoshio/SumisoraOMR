@@ -376,8 +376,66 @@ test('crosses-barline: NextPart starts counting again', () => {
 });
 
 test('crosses-barline: after a bracket span the count is unknown, so nothing is flagged', () => {
-  // The linter skips what is inside R{...}; it cannot know where jianpu-ly's bars fall after it.
-  assert.deepEqual(crossings('4/4\nR{ 1 2 3 } 4. q5 6 7 |'), []);
+  // The linter skips what is inside a tuplet; it cannot know where jianpu-ly's bars fall after it.
+  assert.deepEqual(crossings('4/4\n3[ q1 q2 q3 ] 1 2 4. q5 6 7 |'), []);
+});
+
+// Repeats (6.2b-2). Which of these export was settled by running scripts/jianpu-ly.py on each.
+const problems = (body) => lintJianpuText(`4/4\n${body}`).diagnostics
+  .filter((d) => d.severity !== 'info').map((d) => `${d.code} ${d.params.token || `${d.params.got}/${d.params.expected}`}`);
+
+test('repeats: what jianpu-ly exports gets no error or warning', () => {
+  for (const body of [
+    'R{ 1 1 1 1 | 2 2 2 2 } 3 3 3 3 |',
+    '1 1 1 1 | R{ 2 2 2 2 | 3 3 3 3 } A{ 4 4 4 4 | 5 5 5 5 } 6 6 6 6 |',
+    'R{ 1 1 1 } A{ 2 | 3 } 4 4 4 4 |',            // each ending completes the same measure
+    'R{ 1 1 1 1 } A{ 2 2 2 2 | 3 3. q3 3 | 4 4 4 4 }',
+    '1 1 R{ 1 1 | 2 2 2 2 } 3 3 3 3 |',
+    'R3{ 1 1 } 2 2 |',                            // three times two beats, then the other two
+    'R{ 1 1 1 1 | R{ 2 2 2 2 } 3 3 3 3 } 4 4 4 4 |',
+  ]) assert.deepEqual(problems(body), [], body);
+});
+
+test('repeats: measures inside and after the brackets are checked', () => {
+  assert.deepEqual(problems('R{ 1 1 1 | 2 2 2 2 } 3 3 3 3 |')[0], 'measure-mismatch 3/4');
+  assert.deepEqual(problems('R{ 1 2 3 } 4. q5 6 7 |').filter((p) => p.startsWith('crosses')), ['crosses-barline 4.']);
+  assert.deepEqual(problems('R3{ 1 } 2. q2 |').filter((p) => p.startsWith('crosses')), ['crosses-barline 2.']);
+  assert.deepEqual(problems('R{ 1 1 1 1 1 } 2 2 2 |'), ['measure-mismatch 5/4']);
+  assert.deepEqual(problems('R{ 1 1 1 1 | 2 2 2 } 3 3 3 3 |'), ['measure-mismatch 4/1']);
+  assert.deepEqual(problems('R{ 1 x 1 1 }'), ['bad-token x']);
+});
+
+test('repeats: a bar left short where nothing follows to show it', () => {
+  // the first ending jumps back to the start of the repeat; jianpu-ly refuses the other two ("Incomplete bar")
+  assert.deepEqual(problems('R{ 1 1 1 1 } A{ 2 2 2 | 3 3 3 3 }'), ['measure-mismatch 3/4']);
+  assert.deepEqual(problems('1 1 1 1 | R{ 1 1 1 }'), ['measure-mismatch 3/4']);
+  assert.deepEqual(problems('R{ 1 1 1 1 } A{ 2 2 2 2 | 3 3 }\nNextPart\n4/4\n1 1 1 1 |'), ['measure-mismatch 2/4']);
+});
+
+test('repeats: a short bar before a barline or a time change is reported, and the next bar judged afresh', () => {
+  assert.deepEqual(problems('R{ 1 1 1 1 | 2 2 2 } | 3 3 3 3 |')[0], 'measure-mismatch 3/4');
+  assert.deepEqual(problems('R{ 1 1 1 1 | 2 2 2 }\n3/4\n1 1 1 |'), ['measure-mismatch 3/4']);
+  assert.deepEqual(problems('R{ 3[ q1 q1 q1 ] 1 1 1 }\n3/4\n1 1 |').at(-1), 'measure-mismatch 2/3');
+  assert.deepEqual(problems('R{ 1 1 1 1 } | 2 2 2 2 |'), []);
+});
+
+test('repeats: after a tuplet the position is unknown, so a bar cut by a bracket is not judged', () => {
+  const after = problems('3[ q1 q1 q1 ] 1 1 1 | 1 1 R{ 1 1 | 2 2 2 2 } 3 3 3 3 |');
+  assert.ok(!after.includes('measure-mismatch 2/4'), after.join());
+  assert.deepEqual(problems('1 1 1 } 1 |'), ['repeat-unpaired }']);
+});
+
+test('repeats: unpaired marks, which jianpu-ly refuses, are errors', () => {
+  assert.deepEqual(problems('R{ 1 1 1 1'), ['repeat-unpaired R{']);
+  assert.deepEqual(problems('1 1 1 1 } 2 2 2 2 |'), ['repeat-unpaired }']);
+  assert.deepEqual(problems('1 1 1 1 | A{ 2 2 2 2 | 3 3 3 3 }'), ['repeat-unpaired A{']);
+  assert.deepEqual(problems('R{ 1 1 1 1 NextPart\n4/4\n1 1 1 1 |'), ['repeat-unpaired R{']);
+  assert.deepEqual(problems('R{ 1 1 1 1 }\nNextPart\n4/4\nA{ 1 1 1 1 }'), ['repeat-unpaired A{']);
+});
+
+test('repeats: a pickup may be inside', () => {
+  const lint = lintJianpuText('4/4,4\nR{ 5 | 1 1 1 1 | 1 1 1 } A{ 2 | 3 }').diagnostics;
+  assert.deepEqual(lint.filter((d) => d.severity !== 'info'), []);
 });
 
 test('crosses-barline: none of the golden fixtures trips it', () => {
