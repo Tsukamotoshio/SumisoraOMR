@@ -372,18 +372,24 @@ async function edDrawRenders(renders, { reload = true } = {}) {
   // 统一定断行和每小节的音列，同时起音的音上下对齐、各声部小节线落在同一 x。
   // 声部内换拍号也会另开一个分段（opensPart 为 false），那不是同时发声的声部，不能对齐。
   const together = renders.length > 1 && renders.every((r) => r.opensPart !== false);
-  edRenderers = renders.map((render) => {
+  const staffs = renders.map(() => {
     const staff = document.createElement('div');
     staff.className = 'graphical-staff';
     container.appendChild(staff);
+    return staff;
+  });
+  // 宽度在动笔之前一次量完（阶段 V2k）：画完一个声部再量下一个，会逼浏览器把刚画的整个声部
+  // 先排版一遍。滚动条的位置是常留的（scrollbar-gutter），画完以后宽度也不变。
+  const widths = staffs.map((staff) => Math.floor(staff.clientWidth));
+  edRenderers = renders.map((render, i) => {
     // 阶段 V2d：按 LilyPond 的规则排版、按面板宽度换行（fork 的 lineWidth，V2b–V2c′）。
     // 面板还没布局（宽 0）时给 0 = 不换行；它一有宽度，ResizeObserver 会按真实宽度重排。
     // 留住实例：阶段4.2 的播放高亮要对每个分段调它自己的 redraw(note, true)。
     return new jr.JianpuSVGRender(render, {
       noteHeight: Math.round(ED_NOTE_HEIGHT * edZoom),
-      lineWidth: Math.floor(staff.clientWidth),
+      lineWidth: widths[i],
       layoutLater: together,
-    }, staff);
+    }, staffs[i]);
   });
   // 阶段 V2h：排成了系统，各声部的 SVG 就同尺寸、同坐标，各声部的行在里面交错成一个个
   // 系统——叠放在一起（CSS 的 .ed-system）。各 staff 仍是容器的直接子元素：点击命中、
