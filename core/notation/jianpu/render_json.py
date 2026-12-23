@@ -13,7 +13,12 @@ from __future__ import annotations
 import re
 from typing import TYPE_CHECKING
 
-from .primitives import jianpu_token_shape, key_header_tonic_semitone
+from .primitives import (
+    jianpu_token_shape,
+    key_header_tonic_semitone,
+    lyric_target_notes,
+    lyric_verses,
+)
 
 if TYPE_CHECKING:
     from ...config import JianpuSection
@@ -68,6 +73,47 @@ def _parse_time_sig(time_sig: str) -> tuple[int, int]:
     if not m:
         return 4, 4
     return int(m.group(1)), int(m.group(2))
+
+
+def _section_lyrics(section: 'JianpuSection', slots: list[dict]) -> list[dict]:
+    """Every verse's syllables, timed by the notes they sit on (stage V2i).
+
+    ``align: 'left'`` marks the ones the PDF sets from their note's left edge
+    rather than centred under it: every syllable of an ``H:`` line (jianpu-ly
+    overrides the alignment there), and elsewhere one that is sung on -- the
+    note is lengthened by a dash, or the next one is skipped with ``_``
+    (LilyPond's ``lyricMelismaAlignment``). ``stanza`` is the number jianpu-ly
+    prints before a verse other than the first, on the part's first note,
+    whether or not that note has a syllable.
+    """
+    written = [note for measure in section.measures for note in measure]
+    # 按对象身份配对：音符是可变 dataclass，值相同的音到处都是
+    position = {id(note): i for i, note in enumerate(written)}
+    targets = lyric_target_notes(section.measures)
+    out: list[dict] = []
+    for verse, hanzi in lyric_verses(section.measures).items():
+        for k, note in enumerate(targets):
+            entry = note.lyrics.get(verse)
+            stanza = f'{verse}.' if k == 0 and verse != 1 else ''
+            if entry is None and not stanza:
+                continue
+            i = position[id(note)]
+            text, hyphenated = entry or ('', False)
+            if hyphenated and k + 1 == len(targets):
+                # Nothing follows it in the line: jianpu-ly leaves the `-` in the text, and it is printed so.
+                text, hyphenated = f'{text}-', False
+            item: dict = {'start': slots[i]['start'], 'verse': verse, 'text': text}
+            if hyphenated:
+                item['hyphen'] = True
+            sung_on = (slots[i]['dashes'] > 0
+                       or (i + 1 < len(written) and written[i + 1].symbol == '-')
+                       or (k + 1 < len(targets) and verse not in targets[k + 1].lyrics))
+            if hanzi or sung_on:
+                item['align'] = 'left'
+            if stanza:
+                item['stanza'] = stanza
+            out.append(item)
+    return out
 
 
 def jianpu_section_to_render_json(
@@ -214,4 +260,7 @@ def jianpu_section_to_render_json(
     anacrusis = _anacrusis_quarters(section.time_sig)
     if anacrusis:
         out['anacrusis'] = anacrusis
+    lyrics = _section_lyrics(section, slots)
+    if lyrics:
+        out['lyrics'] = lyrics
     return out

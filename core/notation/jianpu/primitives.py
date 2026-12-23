@@ -1,6 +1,5 @@
 # core/notation/jianpu/primitives.py — Note/duration primitives for Jianpu conversion.
 
-import logging as _logging
 from typing import Optional
 
 from music21 import chord as m21chord, note as m21note, pitch as m21pitch
@@ -10,7 +9,6 @@ from ...config import (
     ENABLE_LYRICS_OUTPUT,
     JianpuNote,
 )
-from ...utils import log_message as _log_message
 
 # ── Movable-Do (首调唱名法) semitone → jianpu numeral tables ─────────────────
 # Diatonic intervals from the reference tonic (0=do, 2=re, 4=mi, …)
@@ -226,6 +224,7 @@ def get_duration_render(duration: float, dots: int) -> tuple[int, int, int]:
 
 
 _CJK_RANGE = range(0x3400, 0xa700)
+_OPEN_QUOTES = '\u2018\u201c\u300a'
 
 
 def lyric_target_notes(measures: 'list[list[JianpuNote]]') -> 'list[JianpuNote]':
@@ -263,6 +262,54 @@ def lyric_target_notes(measures: 'list[list[JianpuNote]]') -> 'list[JianpuNote]'
     ]
 
 
+def lyric_verses(measures: 'list[list[JianpuNote]]') -> dict[int, bool]:
+    """The verses present in *measures*, in order, and whether each is written
+    as an ``H:`` line: it has hanzi in it, a syllable on every note up to its
+    last one (see ``build_lyric_lines`` for why a gap rules ``H:`` out), and no
+    ``_`` in a syllable, which ``H:`` would swallow."""
+    notes = lyric_target_notes(measures)
+    out: dict[int, bool] = {}
+    for verse in sorted({verse for note in notes for verse in note.lyrics}):
+        last = max(i for i, note in enumerate(notes) if verse in note.lyrics)
+        sung = [note.lyrics[verse][0] for note in notes[:last + 1] if verse in note.lyrics]
+        text = ''.join(sung)
+        out[verse] = (len(sung) == last + 1 and '_' not in text
+                      and any(ord(c) in _CJK_RANGE for c in text))
+    return out
+
+
+def split_hanzi_lyrics(text: str) -> list[str]:
+    """One token per note of an ``H:`` line, split as jianpu-ly's
+    ``do_hanzi_spacing`` splits it: at spaces, before every hanzi that follows
+    another, and before an opening quote that follows one; ``_`` joins the
+    hanzi after it to the one before and is not printed."""
+    out: list[str] = []
+    need_space = False
+    for c in text:
+        is_hanzi = ord(c) in _CJK_RANGE
+        if need_space and (is_hanzi or c in _OPEN_QUOTES):
+            out.append(' ')
+            need_space = False
+        if is_hanzi:
+            need_space = True
+        if c == '_':
+            need_space = False
+        else:
+            out.append(c)
+    return ''.join(out).split()
+
+
+def _join_hanzi(text: str) -> str:
+    """*text*, one note's worth, so that an ``H:`` line keeps it on that note:
+    ``split_hanzi_lyrics`` undone. Wherever it might split -- before any hanzi
+    or opening quote but the first character, or one right after an opening
+    quote -- goes a ``_``: whether it would depends on the tokens before this
+    one, and a ``_`` too many does nothing."""
+    return ''.join(
+        f'_{c}' if i and text[i - 1] not in _OPEN_QUOTES and (ord(c) in _CJK_RANGE or c in _OPEN_QUOTES) else c
+        for i, c in enumerate(text))
+
+
 def build_lyric_lines(measures: 'list[list[JianpuNote]]') -> list[str]:
     """Flatten a section's per-note lyrics into jianpu-ly ``L:``/``H:`` lines.
 
@@ -283,42 +330,34 @@ def build_lyric_lines(measures: 'list[list[JianpuNote]]') -> list[str]:
     ``H:`` (CJK) lines cannot use the same trick: jianpu-ly's own hanzi-spacing
     pass treats a bare ``_`` as "glue this hanzi to the previous one" and
     *strips* it from the output (see ``jianpu-ly.py``'s ``do_hanzi_spacing``
-    loop), so a skip token would silently vanish instead of skipping — worse
-    than emitting nothing. A CJK verse with any gap is therefore dropped
-    entirely (logged), rather than emitted misaligned.
+    loop), so a skip token would silently vanish instead of skipping. A CJK
+    verse with a gap is therefore written as an ``L:`` line, where ``_`` skips
+    and hanzi are ordinary words (verified by rendering). It used to be dropped
+    whole, which in the editor meant that inserting one note into a sung score
+    deleted its lyrics.
+
+    In an ``H:`` line every hanzi takes a note of its own unless ``_`` joins it
+    to the one before, so a note holding two is written ``天_地``
+    (``split_hanzi_lyrics`` reads it back).
     """
     if not ENABLE_LYRICS_OUTPUT:
         return []
 
     non_rest = lyric_target_notes(measures)
-    verses: set[int] = set()
-    for note in non_rest:
-        verses.update(note.lyrics.keys())
-    if not verses:
-        return []
-
     lines: list[str] = []
-    for verse in sorted(verses):
+    for verse, is_cjk in lyric_verses(measures).items():
         tokens: list[str] = []
-        has_gap = False
-        is_cjk = False
         for note in non_rest:
             entry = note.lyrics.get(verse)
             if entry is None:
-                has_gap = True
+                if is_cjk:
+                    break   # past its last syllable: H: has no skip token, and needs none
                 tokens.append('_')
                 continue
             text, hyphenated = entry
-            if any(ord(c) in _CJK_RANGE for c in text):
-                is_cjk = True
+            if is_cjk:
+                text = _join_hanzi(text)
             tokens.append(f'{text}-' if hyphenated else text)
-        if is_cjk and has_gap:
-            _log_message(
-                f'[jianpu] 歌词第 {verse} 段含汉字且覆盖不连续（有音符缺歌词）——'
-                'H: 的 "_" 语义与跳过冲突，跳过该段以避免错位输出',
-                _logging.WARNING,
-            )
-            continue
         prefix = 'H:' if is_cjk else 'L:'
         stanza = f'{verse}. ' if verse != 1 else ''
         lines.append(f'{prefix} {stanza}{" ".join(tokens)}')

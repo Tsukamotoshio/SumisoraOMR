@@ -854,10 +854,19 @@ function edIsDrawnDigit(g) {
 $('ed-gr-container').addEventListener('click', (e) => {
   // 点表头、调号、拍号是去改它们（下面另有监听器开浮层），不是点空白处——选区留着。
   if (e.target.closest && e.target.closest('[data-header], [data-signature]')) return;
-  const g = e.target.closest ? e.target.closest('g[data-id]') : null;
   const staff = e.target.closest ? e.target.closest('.graphical-staff') : null;
+  const section = staff ? [...$('ed-gr-container').children].indexOf(staff) : -1;
+  // 歌词画在整行的歌词层里、不在音符分组里（V2i，否则选中框和光标都会被歌词撑大），
+  // 点一个字按它记下的起点找回音符。
+  const syllable = e.target.closest ? e.target.closest('text[data-lyric-at]') : null;
+  if (syllable && section >= 0) {
+    const at = parseFloat(syllable.getAttribute('data-lyric-at'));
+    const sung = (edSectionNotes[section] || []).findIndex((n) => Math.abs(n.start - at) < 1e-6);
+    if (sung >= 0) edSetSelection(section, sung, e.shiftKey);
+    return;
+  }
+  const g = e.target.closest ? e.target.closest('g[data-id]') : null;
   if (!g || !staff) { edClearSelection(); return; }   // 点空白处 = 取消选择
-  const section = [...$('ed-gr-container').children].indexOf(staff);
   const id = g.getAttribute('data-id');
   let index = section >= 0 && edSectionIdIndex[section] ? edSectionIdIndex[section].get(id) : undefined;
   // 跨小节延续的音在小节线后被重印成数字（jianpu-ly 的印法，V1h）——它不是独立的音符，

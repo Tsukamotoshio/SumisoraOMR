@@ -415,3 +415,52 @@ def test_score_header_leaves_out_what_the_file_does_not_say():
     from core.notation.jianpu.render_json import score_header
     doc = parse_jianpu_ly_text('title=Song\n1=C\n4/4\n\n1 2 3 4 |\n')
     assert score_header(doc) == {'title': 'Song'}
+
+
+# ── 歌词（阶段 V2i）──────────────────────────────────────────────────────────
+
+def _lyrics_of(body):
+    doc = parse_jianpu_ly_text(f'4/4\n\n{body}\n')
+    return jianpu_section_to_render_json(doc.sections[0], '1=C').get('lyrics')
+
+
+def test_no_lyrics_leaves_the_key_out():
+    assert _lyrics_of('1 2 3 4 |') is None
+
+
+def test_lyrics_are_timed_by_their_notes_and_say_how_they_are_set():
+    # Checked against the PDF: a syllable held over a dash, or over a note skipped
+    # with '_', starts at its note's left edge; the others are centred under it.
+    assert _lyrics_of('1 - 0 2 | 3 4 5 6 |\nL: long two- three _ five six') == [
+        {'start': 0.0, 'verse': 1, 'text': 'long', 'align': 'left'},
+        {'start': 3.0, 'verse': 1, 'text': 'two', 'hyphen': True},
+        {'start': 4.0, 'verse': 1, 'text': 'three', 'align': 'left'},
+        {'start': 6.0, 'verse': 1, 'text': 'five'},
+        {'start': 7.0, 'verse': 1, 'text': 'six'},
+    ]
+
+
+def test_a_later_verse_carries_its_number_on_the_first_note_even_without_a_syllable():
+    assert _lyrics_of('0 1 2 3 |\nL: a b c\nL: 2. _ x y') == [
+        {'start': 1.0, 'verse': 1, 'text': 'a'},
+        {'start': 2.0, 'verse': 1, 'text': 'b'},
+        {'start': 3.0, 'verse': 1, 'text': 'c'},
+        {'start': 1.0, 'verse': 2, 'text': '', 'stanza': '2.'},
+        {'start': 2.0, 'verse': 2, 'text': 'x'},
+        {'start': 3.0, 'verse': 2, 'text': 'y'},
+    ]
+
+
+def test_hanzi_verses_are_set_from_the_left_unless_they_are_written_with_gaps():
+    full = _lyrics_of('1 2 3 4 |\nH: 春眠不觉')
+    assert [(x['text'], x.get('align')) for x in full] == [
+        ('春', 'left'), ('眠', 'left'), ('不', 'left'), ('觉', 'left')]
+    gaps = _lyrics_of('1 2 3 4 |\nL: 春 眠 _ 觉')
+    assert [(x['text'], x.get('align')) for x in gaps] == [('春', None), ('眠', 'left'), ('觉', None)]
+
+
+def test_a_hyphen_with_no_note_after_it_is_part_of_the_text():
+    assert _lyrics_of('1 2 |\nL: a- b-') == [
+        {'start': 0.0, 'verse': 1, 'text': 'a', 'hyphen': True},
+        {'start': 1.0, 'verse': 1, 'text': 'b-'},
+    ]

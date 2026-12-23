@@ -72,6 +72,7 @@ from .primitives import (
     jianpu_note_to_midi,
     key_header_tonic_semitone,
     lyric_target_notes,
+    split_hanzi_lyrics,
 )
 
 _NOTE_RE = re.compile(r"^([qsd]?)([#b]?)([0-7])('+|,+)?(\.?)$")
@@ -82,8 +83,9 @@ _TEMPO_RE = re.compile(r"^4=(\d+)$")
 _WHOLE_LINE_VALUE_RE = re.compile(r'^(title=|composer=)')
 # 歌词行：'L:' 非汉字段、'H:' 汉字段（两者的区别与 '_' 语义见 primitives.build_lyric_lines）
 _LYRIC_LINE_RE = re.compile(r'^([LH]):\s*(.*)$')
-# 第 N 段的前缀 'N. '；第 1 段省略前缀（同 build_lyric_lines 的写法）
-_LYRIC_STANZA_RE = re.compile(r'^(\d+)\.\s+(.*)$')
+# 第 N 段的前缀 'N. '；第 1 段省略前缀（同 build_lyric_lines 的写法）。一位数时 jianpu-ly 不要求
+# 后面有空格，也认全角句点；只认带空格的话 `H: 2.处处` 会被当成第 1 段、把真正的第 1 段盖掉。
+_LYRIC_STANZA_RE = re.compile(r'^(?:([1-9])[.\uff0e]\s*|(\d+)\.\s+)(.*)$')
 
 _PREFIX_QL = {'': 1.0, 'q': 0.5, 's': 0.25, 'd': 0.125}
 
@@ -219,7 +221,9 @@ def _apply_lyric_line(section: JianpuSection, line: str) -> None:
     * ``_`` means "this note has no syllable in this verse" — skip it, do not
       shift everything after it;
     * a trailing ``-`` means the syllable continues into the next one;
-    * a leading ``N.`` marks verse N; verse 1 omits the prefix.
+    * a leading ``N.`` marks verse N; verse 1 omits the prefix;
+    * an ``H:`` line gives every hanzi a note of its own, spaces or not
+      (``primitives.split_hanzi_lyrics``).
 
     Deliberately tolerant about length: a line with more tokens than notes (or
     fewer) attaches what it can rather than raising. Lyrics are decoration on
@@ -230,17 +234,21 @@ def _apply_lyric_line(section: JianpuSection, line: str) -> None:
     if not match:
         return
     rest = match.group(2)
+    split = split_hanzi_lyrics if match.group(1) == 'H' else str.split
     verse = 1
     stanza = _LYRIC_STANZA_RE.match(rest)
     if stanza:
-        verse = int(stanza.group(1))
-        rest = stanza.group(2)
+        verse = int(stanza.group(1) or stanza.group(2))
+        rest = stanza.group(3)
     # Same rule as the writer, from one place: a dash is a tie continuation and
     # takes no syllable of its own (see primitives.lyric_target_notes).
     targets = lyric_target_notes(section.measures)
+    # 两行歌词段号相同（多半是都没写段号）时 jianpu-ly 各印一行；模型按段号存，照原号放会把前一行盖掉。
+    while any(verse in note.lyrics for note in targets):
+        verse += 1
     # strict=False is the point: a lyric line that does not line up with the
     # note count attaches what it can (see the tolerance note above).
-    for note, token in zip(targets, rest.split(), strict=False):
+    for note, token in zip(targets, split(rest), strict=False):
         if token == '_':
             continue
         hyphenated = token.endswith('-')

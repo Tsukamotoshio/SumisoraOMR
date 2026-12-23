@@ -6,6 +6,7 @@ import os
 import pytest
 
 from core.notation.jianpu.parser import JianpuParseError, parse_jianpu_ly_text
+from core.notation.jianpu.primitives import build_lyric_lines
 
 GOLDEN_DIR = os.path.join(os.path.dirname(__file__), 'fixtures', 'golden')
 
@@ -203,6 +204,45 @@ def test_lyric_verse_numbers_and_cjk_prefix():
     notes = doc.sections[0].measures[0]
     assert notes[0].lyrics == {1: ('one', False), 2: ('uno', False), 3: ('一', False)}
     assert notes[1].lyrics == {1: ('two', False), 2: ('dos', False), 3: ('二', False)}
+
+
+def test_hanzi_line_gives_every_hanzi_its_own_note():
+    # As jianpu-ly's do_hanzi_spacing splits it, spaces or not; '_' joins two on one note.
+    doc = parse_jianpu_ly_text('4/4\n\n1 2 3 4 | 5 6 7 1 |\nH: 春眠不，觉《晓 处_处 闻 la\n')
+    notes = [n for m in doc.sections[0].measures for n in m]
+    assert [n.lyrics[1][0] for n in notes] == ['春', '眠', '不，', '觉', '《晓', '处处', '闻', 'la']
+
+
+@pytest.mark.parametrize('line', [
+    'H: 春 眠 不， 觉 《晓 处_处 闻 la',
+    'H: 天，_地 a 春_《眠_不 觉 晓 处 处 闻',
+    'L: 春 _ 不， 觉 _ 处处 闻 la',
+    'H: 天 b_地 la_《不” 觉',            # hanzi after Latin: whether it splits depends on earlier tokens
+    'H: 春 眠 不',                        # shorter than the music: not a gap
+    'L: 天 a_b 不 觉 晓 处 处 闻',         # H: would swallow the '_'
+])
+def test_hanzi_lyrics_survive_a_write_back(line):
+    # The last one has gaps: H: has no skip token, so it must come back as L:, not vanish.
+    doc = parse_jianpu_ly_text(f'4/4\n\n1 2 3 4 | 5 6 7 1 |\n{line}\n')
+    assert build_lyric_lines(doc.sections[0].measures) == [line]
+
+
+@pytest.mark.parametrize(('lines', 'verses'), [
+    ('H: 春眠不觉\nH: 2.处处闻啼', {1: ('春', False), 2: ('处', False)}),
+    ('H: 春眠不觉\nH: 2．处处闻啼', {1: ('春', False), 2: ('处', False)}),
+    ('L: a b c d\nL: 2.e f g h', {1: ('a', False), 2: ('e', False)}),
+    ('L: a b c d\nL: e f g h', {1: ('a', False), 2: ('e', False)}),
+])
+def test_a_second_lyric_line_never_overwrites_the_first(lines, verses):
+    doc = parse_jianpu_ly_text(f'4/4\n\n1 2 3 4 |\n{lines}\n')
+    assert doc.sections[0].measures[0][0].lyrics == verses
+
+
+def test_inserting_a_note_into_a_hanzi_verse_keeps_the_lyrics():
+    doc = parse_jianpu_ly_text('4/4\n\n1 2 3 4 |\nH: 春 眠 不 觉\n')
+    measure = doc.sections[0].measures[0]
+    measure[1].lyrics = {}
+    assert build_lyric_lines([measure]) == ['L: 春 _ 不 觉']
 
 
 def test_lyric_line_longer_than_the_music_is_tolerated():

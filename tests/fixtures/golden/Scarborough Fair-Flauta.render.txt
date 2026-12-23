@@ -2,6 +2,54 @@
 header: {"title": "Scarborough Fair-Flauta"}
 keySignatures:
   {"key": 2, "label": "6=B", "start": 0}
+lyrics:
+  {"hyphen": true, "start": 38.0, "text": "Re", "verse": 1}
+  {"align": "left", "hyphen": true, "start": 39.0, "text": "mem", "verse": 1}
+  {"start": 41.0, "text": "ber", "verse": 1}
+  {"align": "left", "start": 42.0, "text": "me", "verse": 1}
+  {"align": "left", "start": 44.0, "text": "to", "verse": 1}
+  {"align": "left", "start": 47.0, "text": "onewholivesthere.", "verse": 1}
+  {"align": "left", "start": 56.0, "text": "Sheoncewas", "verse": 1}
+  {"align": "left", "start": 59.0, "text": "a", "verse": 1}
+  {"align": "left", "start": 61.0, "text": "trueloveof", "verse": 1}
+  {"align": "left", "start": 63.0, "text": "mine.", "verse": 1}
+  {"align": "left", "start": 141.0, "text": "Tellher", "verse": 1}
+  {"start": 143.0, "text": "to", "verse": 1}
+  {"align": "left", "start": 144.0, "text": "ﬁndmean", "verse": 1}
+  {"align": "left", "hyphen": true, "start": 147.0, "text": "a", "verse": 1}
+  {"start": 149.0, "text": "creof", "verse": 1}
+  {"align": "left", "start": 150.0, "text": "land.", "verse": 1}
+  {"align": "left", "hyphen": true, "start": 157.0, "text": "Par", "verse": 1}
+  {"align": "left", "hyphen": true, "start": 159.0, "text": "sley,sage,rose", "verse": 1}
+  {"align": "left", "hyphen": true, "start": 162.0, "text": "ma", "verse": 1}
+  {"align": "left", "start": 165.0, "text": "ry,andthyme.", "verse": 1}
+  {"hyphen": true, "start": 213.0, "text": "si", "verse": 1}
+  {"align": "left", "hyphen": true, "start": 213.5, "text": "ckleoflea", "verse": 1}
+  {"align": "left", "start": 216.0, "text": "ther.", "verse": 1}
+  {"align": "left", "hyphen": true, "start": 225.0, "text": "Parsley,sage,rose", "verse": 1}
+  {"align": "left", "hyphen": true, "start": 228.0, "text": "ma", "verse": 1}
+  {"align": "left", "start": 230.0, "text": "ry,andthyme.", "verse": 1}
+  {"hyphen": true, "start": 314.0, "text": "Re", "verse": 1}
+  {"align": "left", "hyphen": true, "start": 315.0, "text": "mem", "verse": 1}
+  {"start": 317.0, "text": "ber", "verse": 1}
+  {"align": "left", "start": 318.0, "text": "me", "verse": 1}
+  {"align": "left", "start": 320.0, "text": "to", "verse": 1}
+  {"align": "left", "start": 323.0, "text": "onewholivesthere.", "verse": 1}
+  {"align": "left", "start": 332.0, "text": "Sheoncewas", "verse": 1}
+  {"align": "left", "start": 335.0, "text": "a", "verse": 1}
+  {"align": "left", "start": 337.0, "text": "trueloveof", "verse": 1}
+  {"align": "left", "start": 339.0, "text": "mine.", "verse": 1}
+  {"align": "left", "stanza": "2.", "start": 3.0, "text": "", "verse": 2}
+  {"align": "left", "hyphen": true, "start": 176.0, "text": "Be", "verse": 2}
+  {"align": "left", "start": 178.0, "text": "tweenthesalt", "verse": 2}
+  {"align": "left", "hyphen": true, "start": 180.0, "text": "wa", "verse": 2}
+  {"align": "left", "start": 182.0, "text": "ter", "verse": 2}
+  {"align": "left", "start": 185.0, "text": "andtheseastrands.", "verse": 2}
+  {"start": 194.0, "text": "Thenshe'll", "verse": 2}
+  {"align": "left", "start": 195.0, "text": "be", "verse": 2}
+  {"align": "left", "start": 197.0, "text": "a", "verse": 2}
+  {"align": "left", "start": 199.0, "text": "trueloveof", "verse": 2}
+  {"align": "left", "start": 201.0, "text": "mine.", "verse": 2}
 notes:
   {"accidental": 0, "dynamic": "p", "intensity": 80, "jianpuNumber": 2, "length": 2.0, "octaveDot": 0, "pitch": 64, "ref": {"index": 0, "measure": 1}, "start": 3.0}
   {"accidental": 0, "intensity": 80, "jianpuNumber": 2, "length": 1.0, "octaveDot": 0, "pitch": 64, "ref": {"index": 2, "measure": 1}, "start": 5.0}
