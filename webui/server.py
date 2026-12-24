@@ -113,6 +113,12 @@ class _IsolatedHandler(SimpleHTTPRequestHandler):
         pass  # 静默访问日志；错误仍会以异常形式浮出
 
 
+class _Server(ThreadingHTTPServer):
+    # 监听队列默认只有 5：页面一次并发请求十来个文件，Windows 会直接拒绝排不进去的连接，那个文件就算
+    # 加载失败（V4c 的拍号字体因此落到替补字体上，且浏览器不会重试）。
+    request_queue_size = 128
+
+
 def start_server(directory: Path = STATIC_DIR,
                  whitelist: Optional[FileWhitelist] = None,
                  ) -> tuple[ThreadingHTTPServer, str, FileWhitelist]:
@@ -124,7 +130,7 @@ def start_server(directory: Path = STATIC_DIR,
     wl = whitelist or FileWhitelist()
     handler_cls = type('_Handler', (_IsolatedHandler,), {'whitelist': wl})
     handler_factory = partial(handler_cls, directory=str(directory))
-    httpd = ThreadingHTTPServer(('127.0.0.1', 0), handler_factory)
+    httpd = _Server(('127.0.0.1', 0), handler_factory)
     port = httpd.server_address[1]
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     return httpd, f'http://127.0.0.1:{port}', wl
