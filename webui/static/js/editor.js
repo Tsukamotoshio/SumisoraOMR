@@ -347,6 +347,11 @@ function edLoadJianpuRenderLib() {
 const ED_NOTE_HEIGHT = 24;                              // 100% 时的基准字号
 const ED_ZOOM_STEPS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3];  // 离散档位，点一下跳一档
 let edZoom = 1;
+// 阶段 V3-pre：页面视图。照 PDF 的行宽排（A4 减去左右各 10 mm，合 108.1 个谱线间距），所以
+// 断行与面板多宽、缩放多少都无关；排好以后整张用 CSS zoom 缩放，100% = 正好占满面板宽度。
+// 不用 transform: scale()：理由同上，它不改变滚动范围；zoom 会。
+const ED_PAGE_STAFF_LENGTH = 190 / (5 * 25.4 / 72.27);   // 190 mm，以 LilyPond 的谱线间距（5 pt）计
+let edPageView = false;
 let edRenders = null;   // 最近一次画上去的投影（缩放拿它重画，不再过一趟桥）
 
 /**
@@ -390,8 +395,8 @@ async function edDrawRenders(renders, { reload = true } = {}) {
     // 面板还没布局（宽 0）时给 0 = 不换行；它一有宽度，ResizeObserver 会按真实宽度重排。
     // 留住实例：阶段4.2 的播放高亮要对每个分段调它自己的 redraw(note, true)。
     return new jr.JianpuSVGRender(render, {
-      noteHeight: Math.round(ED_NOTE_HEIGHT * edZoom),
-      lineWidth: widths[i],
+      noteHeight: edPageView ? ED_NOTE_HEIGHT : Math.round(ED_NOTE_HEIGHT * edZoom),
+      ...(edPageView ? { staffLength: ED_PAGE_STAFF_LENGTH } : { lineWidth: widths[i] }),
       layoutLater: together,
     }, staffs[i]);
   });
@@ -400,6 +405,7 @@ async function edDrawRenders(renders, { reload = true } = {}) {
   // 选区与光标都按 container.children[分段] 找它。不换行（宽 0）或没对上时它返回 false，
   // 各声部照旧上下排开。
   if (together && jr.JianpuSVGRender.alignSystem(edRenderers)) container.classList.add('ed-system');
+  edFitPage();
   [container.scrollTop, stage.scrollTop] = scrollTops;
   edRestoreScrollAnchor(anchor);   // 重排以后像素位置对不上同一段音乐，再按块对一次
   edHighlighted = [];   // 实例全换了，上一轮记的"已高亮音符"作废
@@ -424,6 +430,41 @@ async function edDrawRenders(renders, { reload = true } = {}) {
   edSyncTransport();
 }
 
+/** Page view: scale the drawn page to the panel's width times the zoom. Lays nothing out again. */
+function edFitPage() {
+  if (!edPageView) return;
+  const container = $('ed-gr-container');
+  const cs = getComputedStyle(container);
+  const room = container.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+  const width = Math.max(...edRenderers.map((r) => r.layoutWidth));
+  if (!(room > 0) || !(width > 0)) return;
+  edLayoutWidth = container.clientWidth;
+  for (const staff of container.children) {
+    staff.style.width = `${Math.ceil(width)}px`;
+    staff.style.marginInline = 'auto';   // 缩到比面板窄时居中
+    // 往下取一点整：正好占满时，舍入多出的零点几像素会冒出横向滚动条
+    staff.style.zoom = String(Math.floor(room / Math.ceil(width) * edZoom * 1e4) / 1e4);
+  }
+}
+
+/** Scale the page again after the panel or the zoom changed, keeping the same music in view. */
+function edRefitPage() {
+  const anchor = edScrollAnchor();
+  edFitPage();
+  edRestoreScrollAnchor(anchor);
+}
+
+async function edSetPageView(on) {
+  edPageView = on;
+  $('ed-gr-page').setAttribute('aria-pressed', String(on));
+  if (!edRenders) return;
+  await edDrawRenders(edRenders, { reload: false });
+  edRenderSelection();
+  edRenderCursor();
+}
+
+$('ed-gr-page').addEventListener('click', () => edSetPageView(!edPageView));
+
 // ── 面板宽度变了就重排（阶段 V2d）───────────────────────────────────────────
 // 谱面按面板宽度换行，所以窗口拉宽拉窄、单列/双列布局切换、图形页从隐藏到显示，
 // 都要按新宽度重画一遍。只看宽度：重画会改变谱面高度，高度变化不该再触发重画。
@@ -438,6 +479,7 @@ new ResizeObserver(() => {
   if (width && edGraphicalStale && edEditorVisible()) { edRenderGraphical(); return; }
   if (!edRenders || !width || Math.abs(width - edLayoutWidth) < 1) return;
   clearTimeout(edRelayoutTimer);
+  if (edPageView) { edRefitPage(); return; }   // 只改缩放，断行不变
   edRelayoutTimer = setTimeout(async () => {
     if (!edRenders || !edEditorVisible()) return;
     await edDrawRenders(edRenders, { reload: false });   // 音乐没变，不惊动播放器
@@ -467,6 +509,7 @@ async function edApplyZoom(zoom) {
   const next = ED_ZOOM_STEPS.includes(zoom) ? zoom : 1;
   if (next === edZoom || !edRenders) { edZoom = next; edSyncZoomUI(); return; }
   edZoom = next;
+  if (edPageView) { edRefitPage(); edSyncZoomUI(); return; }
   await edDrawRenders(edRenders, { reload: false });   // 它会把视野留在同一段音乐上
   edRenderSelection();
   edRenderCursor();

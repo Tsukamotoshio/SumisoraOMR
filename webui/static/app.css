@@ -390,6 +390,7 @@ button { font-family: inherit; cursor: default; }
   display: grid; place-items: center;
 }
 .pvbtn:hover:not(:disabled) { background: var(--accent-tint); color: var(--accent); }
+.pvbtn[aria-pressed="true"] { background: var(--accent-tint); color: var(--accent); }
 .pvbtn:disabled { opacity: .4; }
 .pvbtn svg { width: 15px; height: 15px; }
 

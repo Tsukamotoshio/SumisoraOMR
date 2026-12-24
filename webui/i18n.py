@@ -362,6 +362,8 @@ WEBUI_STRINGS: dict[str, dict[str, str]] = {
     "w.ed.goto_measure": {"zh": "跳到小节", "en": "Go to measure"},
     "w.ed.goto_short": {"zh": "小节", "en": "Bar"},
     "w.ed.goto_done": {"zh": "已跳到第 {n} 小节", "en": "Jumped to measure {n}"},
+    "w.ed.page_btn": {"zh": "页面", "en": "Page"},
+    "w.ed.page_tip": {"zh": "页面视图：按 PDF 的行宽排版，整页缩放到面板宽度", "en": "Page view: lines as long as the PDF's, the page scaled to the panel"},
     "w.ed.gr_zoomin": {"zh": "放大谱面", "en": "Zoom in"},
     "w.ed.gr_zoomout": {"zh": "缩小谱面", "en": "Zoom out"},
     "w.ed.gr_zoomreset": {"zh": "恢复原始大小", "en": "Reset zoom"},
