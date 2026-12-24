@@ -46,13 +46,21 @@ toastHost.className = 'toast-host';
 document.body.appendChild(toastHost);
 
 export function toast(text, opts) {
-  const { severity = null, onClick = null, duration = 2600 } = opts || {};
+  // action: { label, onClick } —— 提示上的按钮，与点提示本身（onClick）是两件事
+  const { severity = null, onClick = null, action = null, duration = action ? 9000 : 2600 } = opts || {};
   const el = document.createElement('div');
   el.className = 'toast' + (severity ? ` sev-${severity}` : '') + (onClick ? ' clickable' : '');
   el.textContent = text;
   const remove = () => el.remove();
   if (onClick) {
     el.addEventListener('click', () => { onClick(); remove(); });
+  }
+  if (action) {
+    const btn = document.createElement('button');
+    btn.className = 'chipbtn toast-action';
+    btn.textContent = action.label;
+    btn.addEventListener('click', (e) => { e.stopPropagation(); action.onClick(); remove(); });
+    el.appendChild(btn);
   }
   toastHost.appendChild(el);
   requestAnimationFrame(() => el.classList.add('show'));

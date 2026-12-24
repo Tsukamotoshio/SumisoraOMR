@@ -19,7 +19,7 @@ import re
 import shutil
 import threading
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 from core.app.backend import build_dir, editor_workspace_dir, output_dir
 from core.notation.jianpu import (
@@ -56,6 +56,11 @@ def _normalize_stem(stem: str) -> str:
 
 
 _INVALID_FILENAME_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
+
+
+def _score_stem(txt: Path) -> str:
+    """``x.jianpu.txt`` -> ``x``, ``x.txt`` -> ``x``: what the PDFs of a score are named after."""
+    return txt.name[:-len('.jianpu.txt')] if txt.name.endswith('.jianpu.txt') else txt.stem
 
 
 def _sanitize_title_for_filename(title: str) -> str:
@@ -420,7 +425,7 @@ class EditorService:
             if not saved.get('ok'):
                 return saved
         txt = self._current
-        stem = txt.name[:-len('.jianpu.txt')] if txt.name.endswith('.jianpu.txt') else txt.stem
+        stem = _score_stem(txt)
         flat = build_dir() / f'_editor_preview_{stem}.pdf'
         gen = self._gen
 
@@ -428,6 +433,7 @@ class EditorService:
             error: Optional[str] = None
             with self._render_lock:
                 try:
+                    flat.unlink(missing_ok=True)   # 渲染失败后不能把更早的旧稿当成这一稿导出
                     import tempfile
                     with tempfile.TemporaryDirectory(prefix='_editor_preview_',
                                                      dir=str(build_dir())) as td:
@@ -454,14 +460,48 @@ class EditorService:
     def export_to_output(self) -> dict:
         if self._current is None:
             return {'ok': False, 'error': 'no_file'}
-        stem = self._current.name[:-len('.jianpu.txt')] \
-            if self._current.name.endswith('.jianpu.txt') else self._current.stem
+        stem = _score_stem(self._current)
         flat = build_dir() / f'_editor_preview_{stem}.pdf'
         if not flat.exists():
             return {'ok': False, 'error': 'no_preview'}
+        return self._copy_to_output(flat, stem)
+
+    @staticmethod
+    def _copy_to_output(pdf: Path, stem: str) -> dict:
         dest = output_dir(None) / f'{stem}_jianpu.pdf'
         try:
-            shutil.copy2(str(flat), str(dest))
+            shutil.copy2(str(pdf), str(dest))
             return {'ok': True, 'dest': str(dest)}
         except OSError as exc:
             return {'ok': False, 'error': str(exc)}
+
+    def export_as_drawn(self, txt_path: str, print_pdf: Callable[[Path], Optional[str]]) -> dict:
+        """Export the score as the editor laid it out, without LilyPond (stage V5a).
+
+        For a score jianpu-ly refuses or LilyPond fails on. The page has put its
+        sheets into ``#score-print``; *txt_path* is the file it drew them from, so
+        that a file opened meanwhile does not get them. *print_pdf* prints them to the path given
+        and returns the reason if it could not.
+        """
+        txt = self._current
+        if txt is None or str(txt) != txt_path:
+            return {'ok': False, 'error': 'no_file'}
+        stem = _score_stem(txt)
+        # 先印到 build/：打印中途失败时，Output/ 里原有的 PDF 不受影响
+        printed = build_dir() / f'_editor_print_{stem}.pdf'
+        try:
+            printed.unlink(missing_ok=True)
+            error = print_pdf(printed)
+            if error is None and not printed.exists():
+                error = 'print failed'
+            if error is not None:
+                log_message(f'[webui] 按编辑器排版导出失败：{error}', logging.WARNING)
+                return {'ok': False, 'error': error}
+            return self._copy_to_output(printed, stem)
+        except OSError as exc:
+            return {'ok': False, 'error': str(exc)}
+        finally:
+            try:
+                printed.unlink(missing_ok=True)
+            except OSError:
+                pass

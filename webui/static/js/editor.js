@@ -495,18 +495,8 @@ async function edPageBreaks(text) {
     if (renders.slice(1).some((r) => r.opensPart === false)) return none;
     if (renders === edRenders && edPageView && edEditorVisible()) return edCommonBreaks(edRenderers, edAligned);
     const jr = await edLoadJianpuRenderLib();
-    // 屏幕外画一遍。要真的参与排版（不能 display:none），否则量不到文字宽度。
-    host = document.createElement('div');
-    host.className = 'graphical-offscreen';
-    document.body.appendChild(host);
-    const parts = renders.map((render) => {
-      const staff = document.createElement('div');
-      host.appendChild(staff);
-      return new jr.JianpuSVGRender(render, {
-        ...ED_FONTS, firstIndent: ED_FIRST_INDENT, noteHeight: ED_NOTE_HEIGHT, staffLength: ED_PAGE_STAFF_LENGTH, paper: true, layoutLater: renders.length > 1,
-      }, staff);
-    });
-    const aligned = parts.length > 1 && jr.JianpuSVGRender.alignSystem(parts);
+    host = edOffscreenHost();
+    const { parts, aligned } = edDrawPages(jr, renders, host);
     return edCommonBreaks(parts, aligned);
   } catch (e) {
     console.warn('page breaks', e);
@@ -514,6 +504,27 @@ async function edPageBreaks(text) {
   } finally {
     if (host) host.remove();
   }
+}
+
+/** 屏幕外的画布。要真的参与排版（不能 display:none），否则量不到文字宽度。 */
+function edOffscreenHost() {
+  const host = document.createElement('div');
+  host.className = 'graphical-offscreen';
+  document.body.appendChild(host);
+  return host;
+}
+
+/** Draws *renders* on A4 pages into *host*, as the page view does, whatever view is on screen. Not for sections that open no part. */
+function edDrawPages(jr, renders, host) {
+  const together = renders.length > 1;
+  const parts = renders.map((render) => {
+    const staff = document.createElement('div');
+    host.appendChild(staff);
+    return new jr.JianpuSVGRender(render, {
+      ...ED_FONTS, firstIndent: ED_FIRST_INDENT, noteHeight: ED_NOTE_HEIGHT, staffLength: ED_PAGE_STAFF_LENGTH, paper: true, layoutLater: together,
+    }, staff);
+  });
+  return { parts, aligned: together && jr.JianpuSVGRender.alignSystem(parts) };
 }
 
 /**
@@ -2100,6 +2111,7 @@ document.addEventListener('keydown', (e) => {
 
 export function edApplyLoad(r) {
   edLoaded = true;
+  edLoadedPath = r.path;
   $('ed-name').textContent = r.name;
   $('ed-hint').textContent = '';
   const ta = $('ed-text');
@@ -2128,6 +2140,7 @@ export function edApplyLoad(r) {
     $('ed-left-name').textContent = '';
   }
   // 预览面板复位
+  edPreviewFailed = false;
   edPvView.close();
   $('ed-pv-ph').parentElement.classList.remove('hidden');
   $('ed-pv-ph').textContent = t('w.ed.no_preview_yet');
@@ -2217,8 +2230,10 @@ $('ed-render').addEventListener('click', async () => {
 });
 window.addEventListener('editor_preview_ready', (e) => {
   const d = e.detail || {};
+  edPreviewFailed = !d.ok;
   if (!d.ok) {
     $('ed-pv-ph').textContent = t('w.st.render_failed', { e: d.error || '' });
+    toast(t('w.st.render_failed', { e: d.error || '' }), { severity: 'error', action: edDrawnExportAction() });
     return;
   }
   $('ed-pv-ph').parentElement.classList.add('hidden');
@@ -2227,13 +2242,69 @@ window.addEventListener('editor_preview_ready', (e) => {
     .then(edSyncPdfBar, (e2) => toast(t('w.pv.open_failed', { e: e2 })));
 });
 
+// 阶段 V5a：jianpu-ly 拒收或 LilyPond 失败时的另一条路——把编辑器排好的 A4 页原样印成 PDF。
+let edPreviewFailed = false;   // 最近一次渲染预览失败了：build/ 里若还有 PDF，也是更早的旧稿
+let edExportingDrawn = false;
+let edLoadedPath = '';
+
+async function edExportAsDrawn() {
+  if (!edLoaded || edExportingDrawn) return;
+  edExportingDrawn = true;
+  let draft = null;
+  let sheets = null;
+  try {
+    const gen = edLoadGen;
+    const data = await api().editor_graphical_data($('ed-text').value);
+    if (!data.ok) {
+      toast(data.error === 'parse_error' ? t('w.ed.export_as_drawn_unreadable', { line: data.line })
+        : t('w.tp.export_failed', { e: data.message || data.error || '' }), { severity: 'error' });
+      return;
+    }
+    // 换拍号处另开的分段是接着奏的，各排各的纸会一段一页；页面视图这时同样不画纸
+    if (data.renders.slice(1).some((r) => r.opensPart === false)) {
+      toast(t('w.ed.export_as_drawn_meter'), { severity: 'error' });
+      return;
+    }
+    const jr = await edLoadJianpuRenderLib();
+    draft = edOffscreenHost();
+    const { parts, aligned } = edDrawPages(jr, data.renders, draft);
+    sheets = document.createElement('div');
+    sheets.id = 'score-print';
+    // 没排成系统的各声部各有各的纸，一份接一份地印
+    for (const group of aligned ? [parts] : parts.map((p) => [p])) sheets.append(...jr.JianpuSVGRender.printPages(group));
+    if (gen !== edLoadGen) return;   // 等待期间换了文件：别把这份印到那份的名下
+    document.body.appendChild(sheets);
+    const r = await api().editor_export_as_drawn(edLoadedPath);
+    if (r.ok) toast(t('w.ed.exported', { dest: r.dest }));
+    else toast(t('w.tp.export_failed', { e: r.error || '' }), { severity: 'error' });
+  } catch (e) {
+    toast(t('w.tp.export_failed', { e: String(e) }), { severity: 'error' });
+  } finally {
+    if (draft) draft.remove();
+    if (sheets) sheets.remove();
+    edExportingDrawn = false;
+  }
+}
+
+/** The toast button that does it -- for the file open now: the toast may outlive that file. */
+function edDrawnExportAction() {
+  const gen = edLoadGen;
+  return { label: t('w.ed.export_as_drawn'), onClick: () => { if (gen === edLoadGen) edExportAsDrawn(); } };
+}
+
 $('ed-export').addEventListener('click', async () => {
   if (!edLoaded) return;
   // 不阻断原则：校验只警告，唯独 🔴 级别的非法 token 在导出这一步硬拦截（见 B5 校验层）。
   const firstError = edDiagnostics.find((d) => d.severity === 'error');
   if (firstError) {
     const blocked = (ERROR_TOASTS[firstError.code] || ERROR_TOASTS.generic).blocked;
-    toast(t(blocked), { severity: 'error', onClick: () => edJumpTo(firstError.start, firstError.end) });
+    toast(t(blocked), {
+      severity: 'error', onClick: () => edJumpTo(firstError.start, firstError.end), action: edDrawnExportAction(),
+    });
+    return;
+  }
+  if (edPreviewFailed) {
+    toast(t('w.ed.export_after_failure'), { severity: 'error', action: edDrawnExportAction() });
     return;
   }
   const r = await api().editor_export_to_output();

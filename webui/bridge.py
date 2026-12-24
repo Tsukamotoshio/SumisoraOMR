@@ -29,6 +29,7 @@ from .editor import EditorService
 from .models import ModelsService
 from .notedigger import NoteDiggerService
 from .outputs import OutputsService, ScoresService
+from .print_pdf import print_window_to_pdf
 from .server import FileWhitelist
 from .transpose import TransposeService
 
@@ -351,6 +352,13 @@ class Bridge:
 
     def editor_export_to_output(self) -> dict:
         return self._editor.export_to_output() if self._editor else {'ok': False}
+
+    def editor_export_as_drawn(self, txt_path: str) -> dict:
+        """Print the sheets the editor has drawn of *txt_path* into ``#score-print`` to Output/."""
+        if self._editor is None or self._window is None:
+            return {'ok': False, 'error': 'no service'}
+        window = self._window
+        return self._editor.export_as_drawn(txt_path, lambda dest: print_window_to_pdf(window, dest))
 
     def editor_create_blank(self, params: dict) -> dict:
         return self._editor.create_blank(params) if self._editor else {'ok': False}

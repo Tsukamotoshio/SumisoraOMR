@@ -615,6 +615,7 @@ pre.license {
 .toast.sev-warning { border-left-color: var(--warning); }
 .toast.sev-info { border-left-color: var(--accent); }
 .toast.clickable { cursor: pointer; }
+.toast-action { display: block; margin-top: 8px; }
 .toast.clickable:hover { border-color: var(--accent); }
 
 @media (max-width: 880px) {
@@ -638,3 +639,14 @@ pre.license {
   .edside .drawer-close { display: inline-grid; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+
+/* 阶段 V5a：按编辑器排版导出——谱面的各页放在 #score-print 里，打印时只印它。 */
+#score-print { display: none; }
+@media print {
+  @page { size: 210mm 297mm; margin: 0; }
+  html:has(#score-print), body:has(#score-print) { display: block; height: auto; overflow: visible; background: none; }
+  body:has(#score-print) > :not(#score-print) { display: none !important; }
+  #score-print { display: block; }
+  #score-print > svg { display: block; break-inside: avoid; }
+  #score-print > svg + svg { break-before: page; }
+}
