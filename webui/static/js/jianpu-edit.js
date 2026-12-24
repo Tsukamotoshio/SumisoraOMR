@@ -407,9 +407,9 @@ export function applyCommand(doc, cmd) {
     }
     case 'set_hairpin_start': {
       const note = getNote(doc, cmd.ref);
-      if (!note || !canCarryMark(note)) return null;
+      if (!note) return null;
       const value = cmd.value || '';
-      if (value && !HAIRPIN_STARTS.has(value)) return null;
+      if (value && !(HAIRPIN_STARTS.has(value) && canCarryMark(note))) return null;   // 清除在哪里都行
       if ((note.hairpin_start || '') === value) return null;
       const before = cloneNote(note);
       note.hairpin_start = value;
@@ -417,8 +417,9 @@ export function applyCommand(doc, cmd) {
     }
     case 'set_hairpin_end': {
       const note = getNote(doc, cmd.ref);
-      if (!note || !canCarryMark(note)) return null;
+      if (!note) return null;
       const value = cmd.value === true;
+      if (value && !canCarryMark(note)) return null;   // 手写在休止上的 \! 仍可清除
       if ((note.hairpin_end === true) === value) return null;
       const before = cloneNote(note);
       note.hairpin_end = value;

@@ -194,9 +194,19 @@ button { font-family: inherit; cursor: default; }
   box-shadow: 0 6px 20px rgba(0,0,0,.18); }
 .keypop .tiny { width: 56px; }
 .keypop .slash { color: var(--muted); }
-/* 渐强/渐弱/收口是开关，按下去要看得出来（阶段6.1e-2）。沿用 .cbx.on 的做法：
-   强调色铺底 + 反白前景，不另造一套语义。 */
-.keypop .pvbtn.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+/* 记号调色板（阶段 8.2）：谱面左边一栏，开着时谱面让出宽度、照新宽度重排。 */
+.grmain { display: flex; align-items: stretch; gap: 10px; flex: 0 1 auto; min-height: 0; }
+.grmain > .graphical-container { flex: 1; min-width: 0; }
+.palette { flex: none; width: 138px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; }
+.paltitle { color: var(--muted); font-size: 11.5px; margin-bottom: 5px; }
+.palgrid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
+.palbtn { height: 28px; min-width: 0; padding: 0; border: 1px solid var(--border); border-radius: 7px;
+  background: var(--card); color: var(--text); font: inherit; font-size: 13px; cursor: pointer; }
+.palbtn.dynamic { font: italic 700 14px "Jianpu Text", serif; }
+.palbtn.long { font-size: 11px; letter-spacing: -.02em; }
+.palbtn:hover { border-color: var(--accent); }
+.palbtn[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
+.palbtn[aria-disabled="true"] { opacity: .45; cursor: default; }
 
 /* 谱面工具条（阶段 8.0c）：主画布自己的一行——左边播放，右边表头、跳转、力度、缩放。
    只在有谱面时出现。播放键在音频没准备好时置灰而不隐藏：以前播放条画在谱面下方、
@@ -637,6 +647,13 @@ pre.license {
     transition: opacity .18s, transform .18s, visibility .18s; }
   .content.editor.drawer-open > .edside { opacity: 1; transform: none; visibility: visible; pointer-events: auto; }
   .edside .drawer-close { display: inline-grid; }
+  /* 窄屏：调色板改成谱面上方的一条，横着滚，不占谱面宽度 */
+  .grmain { flex-direction: column; }
+  .palette { width: auto; flex-direction: row; overflow: auto hidden; padding-bottom: 4px; }
+  .palgroup { display: flex; align-items: center; gap: 6px; }
+  .paltitle { margin: 0; white-space: nowrap; }
+  .palgrid { display: flex; }
+  .palbtn { flex: none; width: 40px; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 

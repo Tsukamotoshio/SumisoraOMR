@@ -6,8 +6,9 @@
 
 import { $, api, t, toast, showPage } from './core.js';
 import { PdfView } from './pdfview.js';
-import { lintJianpuText, isHeaderLine, DYNAMIC_MARKS } from './jianpu-lint.js';
+import { lintJianpuText, isHeaderLine } from './jianpu-lint.js';
 import { jianpuPlayer, activeNotesAt } from './jianpu-play.js';
+import { PALETTE } from './palette.js';
 import {
   SCORE_FONTS, NOTE_HEIGHT, PAGE_STAFF_LENGTH, FIRST_INDENT, loadScoreFonts, canPage, drawPages, printSheets,
 } from './scorepage.js';
@@ -906,7 +907,7 @@ function edSelectionRange() {
 }
 
 function edRenderSelection() {
-  edSyncDynButton();   // 选区没了就没有可挂记号的音符，按钮跟着置灰
+  edSyncPalette();
   const container = $('ed-gr-container');
   container.querySelectorAll('.jp-sel-rect').forEach((el) => el.remove());
   const range = edSelectionRange();
@@ -994,13 +995,8 @@ $('ed-gr-container').addEventListener('click', (e) => {
   // 命中的可能是休止符块之类没有对应 render 音符的分组——那些不可选。
   if (index === undefined) { edClearSelection(); return; }
   edSetSelection(section, index, e.shiftKey);
-  // 点在画出来的力度记号上：既然用户已经指着它了，直接把浮层开在那儿，
-  // 省掉"先选中、再去工具条找按钮"这一步。
-  const mark = e.target.closest ? e.target.closest('text[data-dynamic]') : null;
-  if (mark) {
-    e.stopPropagation();
-    edToggleDynPop(mark);
-  }
+  // 点在画出来的力度记号上：选中它的音符，并打开调色板——那里亮着的就是它。
+  if (e.target.closest && e.target.closest('text[data-dynamic]')) edSetPalette(true);
 });
 
 // ── 键盘编辑（阶段5.3b）──────────────────────────────────────────────────────
@@ -1020,7 +1016,7 @@ function edFocusedRef() {
 
 /** 编辑后把选区落回同一个音符；音符已被删掉时退而选原位置上的那个。 */
 function edReselect(ref, fallbackIndex, lastRef) {
-  if (!ref) return;
+  if (!ref) { edSyncPalette(); return; }   // 选区多半刚被清掉（删除、粘贴之后）
   const notes = edSectionNotes[ref.section] || [];
   const locate = (r) => notes.findIndex(
     (n) => n.ref && n.ref.measure === r.measure && n.ref.index === r.index);
@@ -1501,6 +1497,8 @@ const ED_HEADER_FIELDS = [
 /** 用模型的值刷新表单。**跳过正在编辑的那个框**，否则会把用户打了一半的字冲掉。 */
 function edSyncHeaderForm() {
   $('ed-gr-toolbar').classList.toggle('hidden', !edDoc);
+  $('ed-palette').classList.toggle('hidden', !edDoc || !edPaletteOpen);   // 开关在工具条上，跟着它一起收
+  edSyncPalette();
   if (!edDoc) { edCloseHdrPop(); return; }
   edSyncZoomUI();
   const measures = Math.max(...edDoc.sections.map((sec) => sec.measures.length), 0);
@@ -1692,7 +1690,6 @@ function edCloseTimePop() {
 function edClosePopovers() {
   edCloseKeyPop();
   edCloseTimePop();
-  edCloseDynPop();
   edCloseHdrPop();
 }
 
@@ -1723,104 +1720,129 @@ async function edCommitTimeSig() {
 $('ed-timepop-num').addEventListener('change', edCommitTimeSig);
 $('ed-timepop-den').addEventListener('change', edCommitTimeSig);
 
-// ── 力度与渐强渐弱的图形编辑（阶段6.1e-2）───────────────────────────────────
-// 记号本身 6.1a–d 已经一路打通（解析器→模型→序列化→PDF→谱面绘制），这里只补
-// "用鼠标或键盘改"。沿用调号/拍号那套浮层：一个下拉选力度，三个开关管渐强、
-// 渐弱与收口。
-//
-// 为什么力度不做单键映射：合法的力度记号有 22 个，没有哪套单键记得住；而渐强
-// 渐弱天然是开关。所以 D 键只负责把浮层叫出来，选什么交给浮层。
-//
-// 作用范围是**整个选区**，与 5.6a 定的其它编辑键一致——给一串音符一次性加同一
-// 个记号是常事（整段 piu forte），逐个点太笨。
+// ── 记号调色板（阶段8.2）────────────────────────────────────────────────────
+// 谱面左边的一栏：选中音符，点一个记号，整个选区一起加上；再点一次去掉。
+// 有哪些记号、点了变成什么命令，全在 palette.js 的表里，这里只管画按钮。
+// 与原来的力度浮层不同，它开着不挡谱面、点完也不关，可以一处接一处地加。
 
-let edDynPopOpen = false;
+let edPaletteOpen = false;
+const edPaletteItems = new Map();   // 按钮 → 条目
 
-/** 下拉里的顺序就是 jianpu-lint.js 那份清单的书写顺序（由弱到强）。 */
-function edPopulateDynamics() {
-  const sel = $('ed-dynpop-mark');
-  if (sel.options.length) return;
-  const none = document.createElement('option');
-  none.value = '';
-  none.textContent = '—';     // 不走 i18n：换语言时浮层不会重建，破折号到哪都读得懂
-  sel.appendChild(none);
-  for (const mark of DYNAMIC_MARKS) {
-    const opt = document.createElement('option');
-    opt.value = mark;
-    opt.textContent = mark;
-    sel.appendChild(opt);
-  }
-}
-
-/** 焦点音符在模型里的那个对象——开关按钮按不按下去照它来。 */
-function edFocusedModelNote() {
-  const ref = edFocusedRef();
-  if (!ref || !edDoc) return null;
-  const section = edDoc.sections[ref.section];
+/** The note object of the model at *ref*. */
+function edModelNote(ref) {
+  const section = ref && edDoc ? edDoc.sections[ref.section] : null;
   const measure = section && section.measures && section.measures[ref.measure];
   return (measure && measure[ref.index]) || null;
 }
 
-function edCloseDynPop() {
-  edDynPopOpen = false;
-  $('ed-dynpop').classList.add('hidden');
+function edBuildPalette() {
+  for (const group of PALETTE) {
+    const box = document.createElement('div');
+    box.className = 'palgroup';
+    box.setAttribute('role', 'group');
+    const title = document.createElement('div');
+    title.className = 'paltitle';
+    title.dataset.i18n = group.title;      // 换语言时由 retranslate() 统一刷新
+    title.textContent = t(group.title);
+    title.id = `ed-pal-${group.id}`;
+    box.setAttribute('aria-labelledby', title.id);
+    const grid = document.createElement('div');
+    grid.className = 'palgrid';
+    for (const item of group.items) {
+      const btn = document.createElement('button');
+      btn.className = `palbtn${item.look ? ` ${item.look}` : ''}${item.face.length > 3 ? ' long' : ''}`;
+      btn.dataset.item = item.id;
+      btn.textContent = item.face;
+      if (item.title) {
+        btn.dataset.i18nTitle = item.title;
+        btn.title = t(item.title);
+      }
+      btn.addEventListener('click', () => edApplyPaletteItem(item));
+      edPaletteItems.set(btn, item);
+      grid.appendChild(btn);
+    }
+    box.append(title, grid);
+    $('ed-palette').appendChild(box);
+  }
 }
 
-/** 没有选中音符就没有可挂记号的地方——按钮置灰，浮层也跟着收起。 */
-function edSyncDynButton() {
-  const enabled = edSelectedRefs().length > 0;
-  $('ed-gr-dyn').disabled = !enabled;
-  if (!enabled && edDynPopOpen) edCloseDynPop();
-}
-
-function edOpenDynPop(target) {
-  if (!edDoc || !edSelectedRefs().length) return;
-  edPopulateDynamics();
-  const note = edFocusedModelNote();
-  $('ed-dynpop-mark').value = (note && note.dynamic) || '';
-  // 两个方向互斥（一个音符上只能开一条），收口是独立的另一件事。
-  $('ed-dynpop-cresc').classList.toggle('on', !!note && note.hairpin_start === '<');
-  $('ed-dynpop-dim').classList.toggle('on', !!note && note.hairpin_start === '>');
-  $('ed-dynpop-end').classList.toggle('on', !!note && note.hairpin_end === true);
-  edPositionPopover($('ed-dynpop'), target);
-  edDynPopOpen = true;
-}
-
-/** 给选区里每个音符生成一条命令，整组进一次撤销栈。 */
-async function edApplyMarkCommand(build) {
+/** Which marks the focus note carries, and whether there is a note to put one on. */
+function edSyncPalette() {
+  if (!edPaletteOpen) return;
+  const note = edModelNote(edFocusedRef());
   const refs = edSelectedRefs();
-  if (!refs.length) return;
-  edCloseDynPop();
-  await edRunSelectionCommands(refs.map(build), refs);
+  const first = edModelNote(refs[0]);
+  const last = edModelNote(refs[refs.length - 1]);
+  for (const [btn, item] of edPaletteItems) {
+    // 用 aria-disabled 而不是 disabled：正拿着键盘焦点的按钮一 disabled，焦点就丢到页面上去了
+    btn.setAttribute('aria-disabled', String(!note));
+    btn.setAttribute('aria-pressed', String(!!note && item.isOn(note, first || note, last || note)));
+  }
 }
 
-$('ed-dynpop-mark').addEventListener('change', () => {
-  const value = $('ed-dynpop-mark').value;
-  edApplyMarkCommand((ref) => ({ type: 'set_dynamic', ref, value }));
+function edSetPalette(open) {
+  if (open && !edPaletteItems.size) edBuildPalette();
+  edPaletteOpen = open;
+  $('ed-palette').classList.toggle('hidden', !open);
+  $('ed-gr-marks').setAttribute('aria-pressed', String(open));
+  edSyncPalette();
+}
+
+async function edApplyPaletteItem(item) {
+  const picked = edSelectedRefs().map((ref) => ({ ref, note: edModelNote(ref) })).filter((p) => p.note);
+  const focus = edModelNote(edFocusedRef());
+  if (!picked.length || !focus) { toast(t('w.ed.pal_no_note')); return; }
+  const { section } = picked[0].ref;
+  const part = edDoc.sections[section].measures.flatMap((m, measure) => m.map((note, index) => ({ ref: noteRef(section, measure, index), note })));
+  const on = item.isOn(focus, picked[0].note, picked[picked.length - 1].note);
+  await edRunSelectionCommands(item.commands(picked, on, part), picked.map((p) => p.ref));
+}
+
+/** D：把键盘焦点交给调色板（没开就先打开），落在已经亮着的记号上，否则第一个。 */
+function edFocusPalette() {
+  edSetPalette(true);
+  const buttons = [...edPaletteItems.keys()];
+  (buttons.find((b) => b.getAttribute('aria-pressed') === 'true') || buttons[0]).focus();
+}
+
+$('ed-gr-marks').addEventListener('click', () => edSetPalette(!edPaletteOpen));
+
+// 用鼠标点不抢键盘焦点：点完记号接着按方向键、数字键，改的仍是谱面——正在输入框里的话先离开它。
+$('ed-palette').addEventListener('mousedown', (e) => {
+  if (!e.target.closest('.palbtn')) return;
+  e.preventDefault();
+  if (document.activeElement.matches('input, textarea, select')) document.activeElement.blur();
 });
 
-for (const [id, direction] of [['ed-dynpop-cresc', '<'], ['ed-dynpop-dim', '>']]) {
-  $(id).addEventListener('click', () => {
-    const note = edFocusedModelNote();
-    // 再点一次同一个方向 = 取消；点另一个方向 = 换向（一个音符上只能有一条）。
-    const value = note && note.hairpin_start === direction ? '' : direction;
-    edApplyMarkCommand((ref) => ({ type: 'set_hairpin_start', ref, value }));
-  });
-}
-
-$('ed-dynpop-end').addEventListener('click', () => {
-  const note = edFocusedModelNote();
-  const value = !(note && note.hairpin_end === true);
-  edApplyMarkCommand((ref) => ({ type: 'set_hairpin_end', ref, value }));
+// 键盘焦点在调色板里时，方向键在按钮之间走，Esc 回到谱面；这几个键不能再传到谱面的快捷键去
+//（方向键在那边是改八度、移动选择）。回车与空格由按钮自己处理。
+$('ed-palette').addEventListener('keydown', (e) => {
+  const buttons = [...edPaletteItems.keys()];
+  const at = buttons.indexOf(document.activeElement);
+  if (at < 0 || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.key === 'Escape') {
+    e.preventDefault();
+    e.stopPropagation();
+    document.activeElement.blur();
+    return;
+  }
+  const here = buttons[at].getBoundingClientRect();
+  const rowStep = (dir) => {   // 上下：隔壁一行里横向最近的那个
+    const rows = buttons.filter((b) => dir * (b.getBoundingClientRect().top - here.top) > 2);
+    if (!rows.length) return null;
+    const near = rows.reduce((d, b) => Math.min(d, Math.abs(b.getBoundingClientRect().top - here.top)), Infinity);
+    return rows.filter((b) => Math.abs(Math.abs(b.getBoundingClientRect().top - here.top) - near) < 2)
+      .reduce((best, b) => (Math.abs(b.getBoundingClientRect().left - here.left)
+        < Math.abs(best.getBoundingClientRect().left - here.left) ? b : best));
+  };
+  const target = { ArrowRight: () => buttons[at + 1], ArrowLeft: () => buttons[at - 1],
+    ArrowDown: () => rowStep(1), ArrowUp: () => rowStep(-1) }[e.key];
+  if (!target) return;
+  e.preventDefault();
+  e.stopPropagation();
+  const next = target();
+  if (next) next.focus();
 });
-
-function edToggleDynPop(target) {
-  const wasOpen = edDynPopOpen;
-  edClosePopovers();
-  if (!wasOpen) edOpenDynPop(target);
-}
-
-$('ed-gr-dyn').addEventListener('click', (e) => edToggleDynPop(e.currentTarget));
 
 // fork 给调号与拍号字样都打了 data-signature（5.6b-2 加的，此前是匿名
 // <text>，没有任何可命中的属性）。换行排版时两者画在第一行行首的组里，
@@ -1846,9 +1868,9 @@ $('ed-gr-container').addEventListener('click', (e) => {
 });
 
 document.addEventListener('click', (e) => {
-  if (!edKeyPopOpen && !edTimePopOpen && !edDynPopOpen && !edHdrPopOpen) return;
-  // 力度、表头浮层的开关按钮自己会 toggle，别让这里抢在前头把它关掉又打开。
-  if (e.target.closest && e.target.closest('#ed-keypop, #ed-timepop, #ed-dynpop, #ed-gr-dyn, #ed-hdrpop, #ed-gr-hdr')) return;
+  if (!edKeyPopOpen && !edTimePopOpen && !edHdrPopOpen) return;
+  // 表头浮层的开关按钮自己会 toggle，别让这里抢在前头把它关掉又打开。
+  if (e.target.closest && e.target.closest('#ed-keypop, #ed-timepop, #ed-hdrpop, #ed-gr-hdr')) return;
   edClosePopovers();
 });
 
@@ -2027,11 +2049,11 @@ document.addEventListener('keydown', (e) => {
     return;
   }
 
-  // D：打开力度浮层。单独拦在编辑键前面，因为它不生成命令，只开界面。
+  // D：去记号调色板。单独拦在编辑键前面，因为它不生成命令，只移动焦点。
   if ((e.key === 'd' || e.key === 'D') && !e.ctrlKey && !e.metaKey && !e.altKey) {
     if (!edSelectedRefs().length) return;
     e.preventDefault();
-    edToggleDynPop($('ed-gr-dyn'));
+    edFocusPalette();
     return;
   }
 
