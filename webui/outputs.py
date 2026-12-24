@@ -124,32 +124,15 @@ class OutputsService:
             return {'ok': False, 'error': 'no_txt', 'name': txt.name}
 
         def _work() -> None:
-            # 与 Flet 版 _regenerate_pdf_thread 语义一致：txt → .ly →
-            # sanitize（注入 CJK 字体与标题）→ LilyPond PDF → 覆写 Output/ 旧文件
+            # 与编辑器预览走同一条链（多声部合并、反复、断行都在文件头里），覆写 Output/ 旧文件
             error: Optional[str] = None
             try:
                 import tempfile
-                from core.render.lilypond_runner import render_jianpu_ly, render_lilypond_pdf
-                from core.render.renderer import sanitize_generated_lilypond_file
+                from core.render.renderer import render_editor_txt_to_pdf
                 with tempfile.TemporaryDirectory(prefix='rerender_') as td:
-                    ly = Path(td) / '_regen.ly'
-                    if not render_jianpu_ly(txt, ly) or not ly.exists():
-                        error = 'jianpu-ly 转换失败'
-                    else:
-                        title = ''
-                        try:
-                            for ln in txt.read_text(encoding='utf-8').splitlines():
-                                if ln.strip().startswith('title='):
-                                    title = ln.strip()[len('title='):]
-                                    break
-                        except Exception:
-                            pass
-                        sanitize_generated_lilypond_file(ly, title)
-                        produced = render_lilypond_pdf(ly)
-                        if produced is None or not produced.exists():
-                            error = 'LilyPond 渲染失败'
-                        else:
-                            shutil.copy2(str(produced), str(pdf))
+                    produced, error = render_editor_txt_to_pdf(txt, Path(td))
+                    if produced is not None:
+                        shutil.copy2(str(produced), str(pdf))
             except Exception as exc:  # noqa: BLE001
                 error = str(exc)
             self._pusher.push('rerender_done', {

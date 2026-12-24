@@ -29,31 +29,22 @@ from core.notation.jianpu import (
     jianpu_doc_from_dict,
     jianpu_doc_to_dict,
     jianpu_section_to_render_json,
-    line_start_bars,
     parse_jianpu_ly_text,
     score_header,
     score_repeats,
 )
+from core.render.renderer import (
+    parse_jianpu_meta_comment,
+    render_editor_txt_to_pdf,
+    with_meta_line_starts,
+)
+from core.render.renderer import split_editor_header as _split_header
 from core.utils import log_message
 
 from .events import EventPusher
 from .server import FileWhitelist
 
 _SOURCE_EXTS = ('.png', '.jpg', '.jpeg', '.pdf')
-
-
-def _split_header(text: str) -> tuple[str, str]:
-    """Split the leading ``#`` comment block (+ one blank separator) from the body.
-
-    与 Flet JianpuEditor._split_header 逐行一致。
-    """
-    lines = text.splitlines(keepends=True)
-    i = 0
-    while i < len(lines) and lines[i].lstrip().startswith('#'):
-        i += 1
-    if i < len(lines) and lines[i].strip() == '':
-        i += 1
-    return ''.join(lines[:i]), ''.join(lines[i:])
 
 
 def _normalize_stem(stem: str) -> str:
@@ -285,7 +276,6 @@ class EditorService:
         """
         if self._current is None:
             return {'ok': False, 'error': 'no_file'}
-        from core.render.renderer import with_meta_line_starts
         starts = [int(i) for i in line_starts or [] if isinstance(i, (int, float))]
         self._header = with_meta_line_starts(self._header, starts)
         try:
@@ -355,7 +345,6 @@ class EditorService:
             render['opensPart'] = section.opens_part
         # Repeats come from the header's meta line (what OMR recognised; the
         # preview injects the same) and from the body's own `R{ }` / `A{ }`.
-        from core.render.renderer import parse_jianpu_meta_comment
         _, repeat_barlines, volta_brackets = parse_jianpu_meta_comment(self._header)
         for render, marks in zip(renders, score_repeats(doc.sections, repeat_barlines, volta_brackets), strict=True):
             if marks:
@@ -435,55 +424,12 @@ class EditorService:
             with self._render_lock:
                 try:
                     import tempfile
-                    from core.render.jianpu_runner import (
-                        inject_line_breaks_to_ly,
-                        inject_repeat_barlines_to_ly,
-                        inject_volta_brackets_to_ly,
-                        merge_polyphonic_jianpu_staves,
-                    )
-                    from core.render.lilypond_runner import render_jianpu_ly, render_lilypond_pdf
-                    from core.render.renderer import (
-                        parse_jianpu_meta_comment,
-                        parse_meta_line_starts,
-                        sanitize_generated_lilypond_file,
-                    )
                     with tempfile.TemporaryDirectory(prefix='_editor_preview_',
                                                      dir=str(build_dir())) as td:
-                        ly = Path(td) / f'{stem}.ly'
-                        if not render_jianpu_ly(txt, ly) or not ly.exists():
-                            error = 'jianpu-ly 转换失败'
-                        else:
-                            title = ''
-                            try:
-                                for ln in txt.read_text(encoding='utf-8').splitlines():
-                                    if ln.strip().startswith('title='):
-                                        title = ln.strip()[len('title='):]
-                                        break
-                            except Exception:
-                                pass
-                            sanitize_generated_lilypond_file(ly, title)
-                            # P1-4：主管线转换时把多声部分组/反复小节信息存进了本文件
-                            # 头部的 #__jianpu_meta__ 行（用户不可见）；这里读回并重放
-                            # 同样两步，否则"打开→不改动→重渲染"会悄悄丢掉多声部合并
-                            # 与反复记号，产出与原始转换结果不一致。
-                            voice_groups, repeat_barlines, volta_brackets = parse_jianpu_meta_comment(
-                                self._header)
-                            merge_polyphonic_jianpu_staves(ly, voice_groups)
-                            inject_repeat_barlines_to_ly(ly, repeat_barlines)
-                            # 必须排在反复线之后：括号与反复线落在同一套小节标记上，
-                            # 而跳跃括号的注入函数假定反复线已经在位（见其 docstring）。
-                            inject_volta_brackets_to_ly(ly, volta_brackets)
-                            # V3b：照页面视图断行。没存过断行的文件由 LilyPond 自己断，与以前一样。
-                            starts = parse_meta_line_starts(self._header)
-                            if starts:
-                                _, text = _split_header(txt.read_text(encoding='utf-8-sig'))
-                                bars = line_start_bars(parse_jianpu_ly_text(text).sections, starts)
-                                inject_line_breaks_to_ly(ly, bars or [])
-                            produced = render_lilypond_pdf(ly)
-                            if produced is None or not produced.exists():
-                                error = 'LilyPond 渲染失败'
-                            else:
-                                shutil.copy2(str(produced), str(flat))
+                        # 只读磁盘上的文件：render 之前刚存过，头部与正文是同一份
+                        produced, error = render_editor_txt_to_pdf(txt, Path(td))
+                        if produced is not None:
+                            shutil.copy2(str(produced), str(flat))
                 except Exception as exc:  # noqa: BLE001
                     error = str(exc)
             if gen != self._gen:

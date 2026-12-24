@@ -28,6 +28,7 @@ from .lilypond_runner import (
     render_lilypond_pdf,
 )
 from .jianpu_runner import (
+    inject_line_breaks_to_ly,
     inject_repeat_barlines_to_ly,
     inject_volta_brackets_to_ly,
     merge_polyphonic_jianpu_staves,
@@ -795,6 +796,55 @@ def with_meta_line_starts(header_text: str, line_starts: Optional[list[int]]) ->
     # 紧跟在 # 块后面，再留一个空行与正文隔开（_split_header 把它算进头部）
     head = header_text.rstrip()      # 分隔行可能带空格，留着它元数据行就落到正文里去了
     return f'{head}\n{meta_line}\n\n' if head else f'{meta_line}\n\n'
+
+
+def split_editor_header(text: str) -> tuple[str, str]:
+    """Split the leading ``#`` comment block (+ one blank separator) from the body.
+
+    Only that block is header: a ``#`` that starts a line further down is a sharp.
+    """
+    lines = text.splitlines(keepends=True)
+    i = 0
+    while i < len(lines) and lines[i].lstrip().startswith('#'):
+        i += 1
+    if i < len(lines) and lines[i].strip() == '':
+        i += 1
+    return ''.join(lines[:i]), ''.join(lines[i:])
+
+
+def render_editor_txt_to_pdf(txt_path: Path, work_dir: Path) -> tuple[Optional[Path], Optional[str]]:
+    """Render a .jianpu.txt from editor-workspace/ to a PDF inside *work_dir*.
+
+    Returns ``(pdf, None)`` or ``(None, reason)``. What only the conversion or
+    the editor knew -- staves to merge, recognised repeats, line breaks -- comes
+    from the file's ``#__jianpu_meta__`` line, so every re-render of the file
+    must go through here, or it comes out different from the original.
+    """
+    from ..notation.jianpu import line_start_bars, parse_jianpu_ly_text
+
+    header, body = split_editor_header(txt_path.read_text(encoding='utf-8-sig', errors='replace'))
+    ly = work_dir / f'{txt_path.name.removesuffix(".jianpu.txt")}.ly'
+    if not render_jianpu_ly(txt_path, ly) or not ly.exists():
+        return None, 'jianpu-ly 转换失败'
+    title = next((ln.strip()[len('title='):] for ln in body.splitlines() if ln.strip().startswith('title=')), '')
+    sanitize_generated_lilypond_file(ly, title)
+    voice_groups, repeat_barlines, volta_brackets = parse_jianpu_meta_comment(header)
+    merge_polyphonic_jianpu_staves(ly, voice_groups)
+    inject_repeat_barlines_to_ly(ly, repeat_barlines)
+    # 必须排在反复线之后：括号与反复线落在同一套小节标记上，
+    # 而跳跃括号的注入函数假定反复线已经在位（见其 docstring）。
+    inject_volta_brackets_to_ly(ly, volta_brackets)
+    starts = parse_meta_line_starts(header)
+    if starts:       # 没存过断行的文件由 LilyPond 自己断
+        try:
+            bars = line_start_bars(parse_jianpu_ly_text(body).sections, starts)
+        except ValueError:
+            bars = None      # 解析器比 jianpu-ly 严：断行只是版面，不能因此不出 PDF
+        inject_line_breaks_to_ly(ly, bars or [])
+    pdf = render_lilypond_pdf(ly)
+    if pdf is None or not pdf.exists():
+        return None, 'LilyPond 渲染失败'
+    return pdf, None
 
 
 def _build_validation_annotation(errors: list) -> str:
