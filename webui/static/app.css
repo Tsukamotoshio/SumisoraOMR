@@ -147,6 +147,7 @@ button { font-family: inherit; cursor: default; }
 @font-face { font-family: 'Jianpu Text'; src: url('fonts/C059-Roman.otf') format('opentype'); font-weight: 400; }
 @font-face { font-family: 'Jianpu Text'; src: url('fonts/C059-Bold.otf') format('opentype'); font-weight: 700; }
 @font-face { font-family: 'Jianpu Text'; src: url('fonts/C059-BdIta.otf') format('opentype'); font-weight: 700; font-style: italic; }
+@font-face { font-family: 'Jianpu Time'; src: url('fonts/emmentaler-20.otf') format('opentype'); font-weight: 400; }
 .graphical-container { max-width: 100%; overflow: auto; background: var(--card); border-radius: 8px; padding: 12px; }
 .graphical-container svg { display: block; }
 /* 阶段 V3b：保存时在这里按 PDF 的行宽排一遍，取每行从哪一小节开始 */

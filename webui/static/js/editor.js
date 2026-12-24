@@ -333,9 +333,9 @@ async function edLoadJianpuRenderLib() {
   });
   // 阶段 V4a：字体先到齐再画——fork 量字宽来排版，量到替补字体的宽度就排错了，而且会被缓存。
   // 每次画之前都等：样式表一变，浏览器会把字体退回未载入。载不到也照画，用替补字体。
-  const fonts = Promise.all(['400 24px "Jianpu Digits"', '400 24px "Jianpu Text"', '700 24px "Jianpu Text"',
-    'italic 700 24px "Jianpu Text"']
-    .map((font) => document.fonts.load(font))).catch((e) => console.warn('score fonts', e));
+  const fonts = Promise.allSettled(['400 24px "Jianpu Digits"', '400 24px "Jianpu Text"', '700 24px "Jianpu Text"',
+    'italic 700 24px "Jianpu Text"', '400 24px "Jianpu Time"']
+    .map((font) => document.fonts.load(font).catch((e) => console.warn('score font', font, e))));
   const [jr] = await Promise.all([_jianpuRenderLibPromise, fonts]);
   return jr;
 }
@@ -344,6 +344,7 @@ async function edLoadJianpuRenderLib() {
 const ED_FONTS = {
   digitFontFamily: '"Jianpu Digits", sans-serif',
   textFontFamily: '"Jianpu Text", "Noto Sans SC", "Microsoft YaHei", sans-serif',
+  timeFontFamily: '"Jianpu Time"',
 };
 
 // ── 谱面缩放（阶段5.6c-1）────────────────────────────────
@@ -361,7 +362,9 @@ let edZoom = 1;
 // 阶段 V3-pre：页面视图。照 PDF 的行宽排（A4 减去左右各 10 mm，合 108.1 个谱线间距），所以
 // 断行与面板多宽、缩放多少都无关；排好以后整张用 CSS zoom 缩放，100% = 正好占满面板宽度。
 // 不用 transform: scale()：理由同上，它不改变滚动范围；zoom 会。
-const ED_PAGE_STAFF_LENGTH = 190 / (5 * 25.4 / 72.27);   // 190 mm，以 LilyPond 的谱线间距（5 pt）计
+const ED_STAFF_SPACE_MM = 5 * 25.4 / 72.27;              // LilyPond 的谱线间距（5 pt）
+const ED_PAGE_STAFF_LENGTH = 190 / ED_STAFF_SPACE_MM;    // 190 mm
+const ED_FIRST_INDENT = 15 / ED_STAFF_SPACE_MM;          // LilyPond 默认的首行缩进 15 mm（阶段 V4c）
 let edPageView = false;
 let edAligned = false;   // 屏幕上的各声部是否排成了系统（alignSystem 的结果）
 let edDrawnText = null;   // edRenders 对应的那份文本
@@ -410,6 +413,7 @@ async function edDrawRenders(renders, { reload = true } = {}) {
     // 留住实例：阶段4.2 的播放高亮要对每个分段调它自己的 redraw(note, true)。
     return new jr.JianpuSVGRender(render, {
       ...ED_FONTS,
+      firstIndent: ED_FIRST_INDENT,
       noteHeight: edPageView ? ED_NOTE_HEIGHT : Math.round(ED_NOTE_HEIGHT * edZoom),
       // 阶段 V3d：画出 A4 纸页。各分段各排各的时候不画——一段一张纸，和 PDF 对不上。
       ...(edPageView ? { staffLength: ED_PAGE_STAFF_LENGTH, paper: together || renders.length === 1 }
@@ -499,7 +503,7 @@ async function edPageBreaks(text) {
       const staff = document.createElement('div');
       host.appendChild(staff);
       return new jr.JianpuSVGRender(render, {
-        ...ED_FONTS, noteHeight: ED_NOTE_HEIGHT, staffLength: ED_PAGE_STAFF_LENGTH, paper: true, layoutLater: renders.length > 1,
+        ...ED_FONTS, firstIndent: ED_FIRST_INDENT, noteHeight: ED_NOTE_HEIGHT, staffLength: ED_PAGE_STAFF_LENGTH, paper: true, layoutLater: renders.length > 1,
       }, staff);
     });
     const aligned = parts.length > 1 && jr.JianpuSVGRender.alignSystem(parts);
@@ -1833,8 +1837,8 @@ function edToggleDynPop(target) {
 $('ed-gr-dyn').addEventListener('click', (e) => edToggleDynPop(e.currentTarget));
 
 // fork 给调号与拍号字样都打了 data-signature（5.6b-2 加的，此前是匿名
-// <text>，没有任何可命中的属性）。两者会同时画在固定 overlay 与可滚动层
-// 里，两处都带这个标记，点哪个都算。
+// <text>，没有任何可命中的属性）。换行排版时两者画在第一行行首的组里，
+// 不换行时在固定 overlay 里，都带这个标记。
 $('ed-gr-container').addEventListener('click', (e) => {
   const header = e.target.closest ? e.target.closest('[data-header]') : null;
   if (header) {
