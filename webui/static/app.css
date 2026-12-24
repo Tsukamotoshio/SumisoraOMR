@@ -141,11 +141,12 @@ button { font-family: inherit; cursor: default; }
   border-radius: 0 0 14px 14px; min-height: 320px; overflow: auto;
 }
 .a4frame img { display: block; width: 100%; height: 100%; object-fit: contain; border-radius: 8px; }
-/* 阶段 V4a：谱面用 PDF 的字体——LilyPond 自带的 Nimbus Sans Bold（数字）与 C059（调号、小节号、歌词）。
+/* 阶段 V4a：谱面用 PDF 的字体——LilyPond 自带的 Nimbus Sans Bold（数字）与 C059（调号、小节号、歌词、力度）。
    数字那款只有粗体，声明成 400：fork 画数字不带粗细。许可见 fonts/LICENSE-urw-base35-fonts.txt。 */
 @font-face { font-family: 'Jianpu Digits'; src: url('fonts/NimbusSans-Bold.otf') format('opentype'); font-weight: 400; }
 @font-face { font-family: 'Jianpu Text'; src: url('fonts/C059-Roman.otf') format('opentype'); font-weight: 400; }
 @font-face { font-family: 'Jianpu Text'; src: url('fonts/C059-Bold.otf') format('opentype'); font-weight: 700; }
+@font-face { font-family: 'Jianpu Text'; src: url('fonts/C059-BdIta.otf') format('opentype'); font-weight: 700; font-style: italic; }
 .graphical-container { max-width: 100%; overflow: auto; background: var(--card); border-radius: 8px; padding: 12px; }
 .graphical-container svg { display: block; }
 /* 阶段 V3b：保存时在这里按 PDF 的行宽排一遍，取每行从哪一小节开始 */

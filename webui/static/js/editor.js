@@ -333,7 +333,8 @@ async function edLoadJianpuRenderLib() {
   });
   // 阶段 V4a：字体先到齐再画——fork 量字宽来排版，量到替补字体的宽度就排错了，而且会被缓存。
   // 每次画之前都等：样式表一变，浏览器会把字体退回未载入。载不到也照画，用替补字体。
-  const fonts = Promise.all(['400 24px "Jianpu Digits"', '400 24px "Jianpu Text"', '700 24px "Jianpu Text"']
+  const fonts = Promise.all(['400 24px "Jianpu Digits"', '400 24px "Jianpu Text"', '700 24px "Jianpu Text"',
+    'italic 700 24px "Jianpu Text"']
     .map((font) => document.fonts.load(font))).catch((e) => console.warn('score fonts', e));
   const [jr] = await Promise.all([_jianpuRenderLibPromise, fonts]);
   return jr;
