@@ -323,17 +323,27 @@ $('ed-text-toggle').addEventListener('click', () => {
 // 与简谱编辑器规划.md B9.3.1/B6 阶段3.2），构建产物 window.jr 走全局脚本注入，
 // 与 tinysynth（midi.js）同一套懒加载手法。
 let _jianpuRenderLibPromise = null;
-function edLoadJianpuRenderLib() {
-  if (_jianpuRenderLibPromise) return _jianpuRenderLibPromise;
-  _jianpuRenderLibPromise = new Promise((resolve, reject) => {
+async function edLoadJianpuRenderLib() {
+  _jianpuRenderLibPromise ??= new Promise((resolve, reject) => {
     const s = document.createElement('script');
     s.src = '../vendor/jianpu-render/dist/jianpurender.js';
     s.onload = () => resolve(window.jr);
     s.onerror = () => reject(new Error('jianpu-render load failed'));
     document.head.appendChild(s);
   });
-  return _jianpuRenderLibPromise;
+  // 阶段 V4a：字体先到齐再画——fork 量字宽来排版，量到替补字体的宽度就排错了，而且会被缓存。
+  // 每次画之前都等：样式表一变，浏览器会把字体退回未载入。载不到也照画，用替补字体。
+  const fonts = Promise.all(['400 24px "Jianpu Digits"', '400 24px "Jianpu Text"', '700 24px "Jianpu Text"']
+    .map((font) => document.fonts.load(font))).catch((e) => console.warn('score fonts', e));
+  const [jr] = await Promise.all([_jianpuRenderLibPromise, fonts]);
+  return jr;
 }
+
+// 阶段 V4a：PDF 用的那几款字体（app.css 的 @font-face）；中文歌词落到后面的字体上
+const ED_FONTS = {
+  digitFontFamily: '"Jianpu Digits", sans-serif',
+  textFontFamily: '"Jianpu Text", "Noto Sans SC", "Microsoft YaHei", sans-serif',
+};
 
 // ── 谱面缩放（阶段5.6c-1）────────────────────────────────
 // fork 里每一个尺寸——字号、基线、八度点偏移、减时线间距、连线缩放，
@@ -398,6 +408,7 @@ async function edDrawRenders(renders, { reload = true } = {}) {
     // 面板还没布局（宽 0）时给 0 = 不换行；它一有宽度，ResizeObserver 会按真实宽度重排。
     // 留住实例：阶段4.2 的播放高亮要对每个分段调它自己的 redraw(note, true)。
     return new jr.JianpuSVGRender(render, {
+      ...ED_FONTS,
       noteHeight: edPageView ? ED_NOTE_HEIGHT : Math.round(ED_NOTE_HEIGHT * edZoom),
       // 阶段 V3d：画出 A4 纸页。各分段各排各的时候不画——一段一张纸，和 PDF 对不上。
       ...(edPageView ? { staffLength: ED_PAGE_STAFF_LENGTH, paper: together || renders.length === 1 }
@@ -487,7 +498,7 @@ async function edPageBreaks(text) {
       const staff = document.createElement('div');
       host.appendChild(staff);
       return new jr.JianpuSVGRender(render, {
-        noteHeight: ED_NOTE_HEIGHT, staffLength: ED_PAGE_STAFF_LENGTH, paper: true, layoutLater: renders.length > 1,
+        ...ED_FONTS, noteHeight: ED_NOTE_HEIGHT, staffLength: ED_PAGE_STAFF_LENGTH, paper: true, layoutLater: renders.length > 1,
       }, staff);
     });
     const aligned = parts.length > 1 && jr.JianpuSVGRender.alignSystem(parts);
