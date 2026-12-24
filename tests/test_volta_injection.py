@@ -8,11 +8,11 @@
 # while building this (see the stage 6.2a-2 report in the plan doc).
 from pathlib import Path
 
+from core.notation.jianpu.primitives import volta_label
 from core.render.jianpu_runner import (
     _first_voice_block_span,
     _inject_voltas_into_voice_block,
     _insert_repeat_bar_commands,
-    _volta_label,
     inject_volta_brackets_to_ly,
 )
 
@@ -115,17 +115,17 @@ class TestVoltaPlacement:
 
 class TestVoltaLabel:
     def test_plain_number_gets_a_dot(self):
-        assert _volta_label('1') == '1.'
+        assert volta_label('1') == '1.'
 
     def test_multi_pass_ending_keeps_its_comma(self):
-        assert _volta_label('1, 2') == '1, 2.'
+        assert volta_label('1, 2') == '1, 2.'
 
     def test_existing_dot_is_not_doubled(self):
-        assert _volta_label('2.') == '2.'
+        assert volta_label('2.') == '2.'
 
     def test_characters_that_could_break_a_lilypond_string_are_dropped(self):
-        assert _volta_label('1"') == '1.'
-        assert _volta_label('x') == ''
+        assert volta_label('1"') == '1.'
+        assert volta_label('x') == ''
 
 
 class TestInjectFile:

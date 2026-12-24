@@ -31,6 +31,7 @@ from core.notation.jianpu import (
     jianpu_section_to_render_json,
     parse_jianpu_ly_text,
     score_header,
+    score_repeats,
 )
 from core.utils import log_message
 
@@ -341,6 +342,13 @@ class EditorService:
         # system (V2g); a time signature change inside a part opens a section too.
         for render, section in zip(renders, doc.sections, strict=True):
             render['opensPart'] = section.opens_part
+        # Repeats come from the header's meta line (what OMR recognised; the
+        # preview injects the same) and from the body's own `R{ }` / `A{ }`.
+        from core.render.renderer import parse_jianpu_meta_comment
+        _, repeat_barlines, volta_brackets = parse_jianpu_meta_comment(self._header)
+        for render, marks in zip(renders, score_repeats(doc.sections, repeat_barlines, volta_brackets), strict=True):
+            if marks:
+                render['repeats'] = marks
         return renders
 
     def apply_doc(self, doc_raw: Any) -> dict:

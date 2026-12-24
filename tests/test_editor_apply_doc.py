@@ -362,3 +362,13 @@ def test_renders_say_which_sections_open_a_part(tmp_path):
     out = service.graphical_render_data(body)
     assert out['ok'], out
     assert [r['opensPart'] for r in out['renders']] == [True, False, True]
+
+
+def test_repeats_from_the_header_are_drawn_and_survive_an_edit(tmp_path):
+    header = '#__jianpu_meta__: {"repeat_barlines": {"0": {"start": false, "end": true}}}\n'
+    path = tmp_path / 'sample.jianpu.txt'
+    path.write_text(header + '1=C\n4/4\n1 1 1 1 | 2 2 2 2 |\n', encoding='utf-8')
+    service = _new_service()
+    data = service.graphical_render_data(service.load(str(path))['body'])
+    assert data['renders'][0]['repeats'] == {'ends': [0]}
+    assert service.apply_doc(_bridge_trip(data['doc']))['renders'][0]['repeats'] == {'ends': [0]}

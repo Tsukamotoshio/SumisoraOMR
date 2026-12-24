@@ -18,6 +18,7 @@ from ..config import (
     LOGGER,
     MAX_JIANPU_LY_SECONDS,
 )
+from ..notation.jianpu.primitives import volta_label
 from ..utils import (
     find_packaged_runtime_dir,
     get_app_base_dir,
@@ -549,20 +550,6 @@ def _inject_barlines_into_voice_block(block: str, repeat_info: 'dict[int, dict[s
 
 _BAR_MARKER_RE = re.compile(r'\|\s*%\{\s*bar\s+(\d+)\s*:\s*%\}')
 _FINAL_BARLINE_RE = re.compile(r'\|\s*\\bar\s*"\|\."\s*$')
-_VOLTA_LABEL_UNSAFE_RE = re.compile(r'[^0-9,.\- ]')
-
-
-def _volta_label(number: str) -> str:
-    """Turn a MusicXML ending number into a bracket label: ``'1'`` → ``'1.'``.
-
-    MusicXML allows ``"1, 2"`` for an ending taken on several passes, so commas
-    and spaces survive; anything else is dropped rather than written into a
-    LilyPond string literal. Returns ``''`` when nothing printable is left.
-    """
-    label = _VOLTA_LABEL_UNSAFE_RE.sub('', str(number or '')).strip()
-    if not label:
-        return ''
-    return label if label.endswith('.') else f'{label}.'
 
 
 def inject_volta_brackets_to_ly(ly_path: Path, volta_brackets: 'list[dict]') -> None:
@@ -639,7 +626,7 @@ def _inject_voltas_into_voice_block(block: str, volta_brackets: 'list[dict]') ->
             first, last = int(bracket['first']), int(bracket['last'])
         except (KeyError, TypeError, ValueError):
             continue
-        label = _volta_label(bracket.get('number', ''))
+        label = volta_label(bracket.get('number', ''))
         if not label or first < 0 or last < first:
             continue
         valid.append((first, last, label))

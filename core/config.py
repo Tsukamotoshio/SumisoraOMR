@@ -169,8 +169,8 @@ class JianpuSection:
     # barline *glyph* injected into the .ly afterwards. These are the real
     # thing -- jianpu-ly turns them into ``\repeat volta`` and
     # ``\alternative``, which repeat in the MIDI and can carry 1./2. brackets.
-    # Which of the two survives is 6.2c's decision; this field only has to
-    # make a file that uses the body syntax openable and writable again.
+    # Both stay (6.2c): most repeats OMR recognises print no opening ``|:``,
+    # which the body syntax cannot leave out.
     repeats: list[dict] = field(default_factory=list)
     # Whether this section begins a part: the file's first section and every
     # one after ``NextPart``. A time signature line *inside* a part also opens

@@ -18,6 +18,7 @@ from .primitives import (
     key_header_tonic_semitone,
     lyric_target_notes,
     lyric_verses,
+    volta_label,
 )
 
 if TYPE_CHECKING:
@@ -113,6 +114,165 @@ def _section_lyrics(section: 'JianpuSection', slots: list[dict]) -> list[dict]:
             if stanza:
                 item['stanza'] = stanza
             out.append(item)
+    return out
+
+
+_REPEAT_TIMES_RE = re.compile(r'^R(\d+)\{$')
+
+
+def _pass_label(first: int, last: int) -> str:
+    """The number LilyPond prints for an ending taken on passes first..last."""
+    if last - first >= 2:
+        return f'{first}.\u2013{last}.'
+    return ''.join(f'{n}.' for n in range(first, last + 1))
+
+
+def _body_repeats(section: 'JianpuSection', opens_part: bool, ends_part: bool) -> dict:
+    """What a section's ``R{ }`` / ``A{ | }`` words print, in the shape of ``JianpuInfo.repeats``.
+
+    Read off LilyPond's output for the same text: a repeat at the very start
+    prints no ``|:``; every ending but the last of several closes with ``:|``; one at the
+    end of the part is overprinted by the final barline. ``R3{ }`` without
+    endings is a percent repeat, whose signs the editor does not draw.
+    """
+    starts: set[int] = set()
+    ends: set[int] = set()
+    joined: set[int] = set()
+    voltas: list[dict] = []
+    count = len(section.measures)
+    words = sorted(section.repeats, key=lambda item: item['at'])   # 稳定排序：同一处保持原来的先后
+    open_blocks: list[tuple[str, int, int]] = []   # (种类, 从哪一小节开始, 几遍)
+    houses: list[tuple[int, int]] = []
+    percents: dict[int, tuple[int, int]] = {}      # 百分号反复：在哪一小节之前结束 -> (从哪开始, 几遍)
+    body = ('R{', 0, 2)     # 最近结束的反复本体
+    for k, item in enumerate(words):
+        at, token = item['at'], item['token']
+        times = _REPEAT_TIMES_RE.match(token)
+        if token == 'R{' or times:
+            open_blocks.append(('R3{' if times else 'R{', at, int(times.group(1)) if times else 2))
+        elif token == 'A{':
+            open_blocks.append(('A{', at, body[2]))
+            houses = []
+        elif token == '|' and open_blocks and open_blocks[-1][0] == 'A{':
+            kind, first, passes = open_blocks[-1]
+            houses.append((first, at - 1))
+            ends.add(at - 1)
+            open_blocks[-1] = (kind, at, passes)
+        elif token == '}' and open_blocks:
+            kind, first, passes = open_blocks.pop()
+            if kind == 'A{':
+                houses.append((first, at - 1))
+                if len(houses) == 1:
+                    ends.add(at - 1)      # 唯一的房子每遍都走，也要折返
+                # 房子比遍数少时，第一房管多出来的几遍（`R3{ } A{ | }` 印 1.2. 与 3.）
+                spare = max(0, passes - len(houses))
+                for i, (house_first, house_last) in enumerate(houses):
+                    if house_last >= house_first:
+                        voltas.append({'label': _pass_label(1 if i == 0 else i + 1 + spare, i + 1 + spare),
+                                       'first': house_first, 'last': house_last})
+                continue
+            body = (kind, first, passes)
+            has_houses = k + 1 < len(words) and words[k + 1]['token'] == 'A{' and words[k + 1]['at'] == at
+            if kind == 'R3{' and not has_houses:
+                percents[at] = (first, passes)
+                continue
+            if first > 0 or not opens_part:
+                starts.add(first)
+            if not has_houses:      # 有房子时 `:|` 画在房子末尾，不在本体末尾
+                ends.add(at - 1)
+
+    num, denom = _parse_time_sig(section.time_sig)
+    bar = num * 4 / denom if num and denom else 4.0
+
+    # 每个小节末尾在一整小节里的位置，照 jianpu-ly：弱起从「整小节长 − 弱起长」数起；
+    # 括号截断的小节由后面接着补满；百分号反复要算上没写出来的那几遍；每个房子都从反复本体结束的位置重新数。
+    closers = {item['at'] for item in words if item['token'] in ('}', '|')}
+    house_starts = {item['at'] for item in words if item['token'] == '|'}
+    pos = bar - _anacrusis_quarters(section.time_sig)
+    body_end = 0.0
+    opened: dict[int, float] = {}    # 各小节开头的位置
+    for index, measure in enumerate(section.measures):
+        if any(item['at'] == index and item['token'] == 'A{' for item in words):
+            body_end = pos
+        elif index in house_starts:
+            pos = body_end
+        opened[index] = pos
+        pos = (pos + sum(note.duration for note in measure)) % bar
+        if index + 1 in percents:
+            first, passes = percents[index + 1]
+            pos = (pos + (pos - opened.get(first, pos)) * (passes - 1)) % bar
+        if index + 1 not in closers:
+            pos = 0.0     # 普通小节线：写错时值的小节不能连累后面
+        elif 0 < index + 1 < count and min(pos, bar - pos) > 1e-6:
+            joined.add(index)
+    if ends_part:
+        ends.discard(count - 1)
+    return {'starts': starts, 'ends': ends, 'joined': joined, 'voltas': voltas}
+
+
+def score_repeats(
+    sections: 'list[JianpuSection]',
+    repeat_barlines: 'dict[int, dict[str, bool]] | None' = None,
+    volta_brackets: 'list[dict] | None' = None,
+) -> list[dict]:
+    """The repeat barlines and volta brackets of each section, for ``JianpuInfo.repeats``.
+
+    Two sources print them (stage 6.2c keeps both): *repeat_barlines* and
+    *volta_brackets*, which OMR recognised and the file's header carries, by
+    measure of the first part; and the repeat words of the text itself. Their
+    barlines run through every part, as LilyPond's do; the brackets go over
+    the top part only. A section's entry is empty when it has none.
+    """
+    # 每个分段属于第几个声部、在声部里从第几小节开始（声部内换拍号会另开一段）
+    offsets: list[int] = []
+    parts: list[int] = []
+    for i, section in enumerate(sections):
+        opens = section.opens_part or i == 0
+        offsets.append(0 if opens else offsets[-1] + len(sections[i - 1].measures))
+        parts.append(0 if i == 0 else parts[-1] + int(opens))
+
+    starts: set[int] = set()
+    ends: set[int] = set()
+    joined: set[int] = set()
+    voltas: list[dict] = []
+    for index, flags in (repeat_barlines or {}).items():
+        if not isinstance(flags, dict):
+            continue      # 元数据行可能被手改过
+        if flags.get('start'):
+            starts.add(index)
+        if flags.get('end'):
+            ends.add(index)
+    for bracket in volta_brackets or []:
+        try:
+            first, last = int(bracket['first']), int(bracket['last'])
+        except (KeyError, TypeError, ValueError, OverflowError):
+            continue
+        label = volta_label(bracket.get('number', ''))
+        if label and 0 <= first <= last:
+            voltas.append({'label': label, 'first': first, 'last': last})
+    for i, (section, offset, part) in enumerate(zip(sections, offsets, parts, strict=True)):
+        if not section.repeats:
+            continue
+        marks = _body_repeats(section, offset == 0, i + 1 == len(parts) or parts[i + 1] != part)
+        starts.update(i + offset for i in marks['starts'])
+        ends.update(i + offset for i in marks['ends'])
+        joined.update(i + offset for i in marks['joined'])
+        if part == 0:
+            voltas += [{**v, 'first': v['first'] + offset, 'last': v['last'] + offset} for v in marks['voltas']]
+
+    out: list[dict] = []
+    for section, offset, part in zip(sections, offsets, parts, strict=True):
+        count = len(section.measures)
+        entry: dict = {}
+        for key, found in (('starts', starts), ('ends', ends), ('joined', joined)):
+            here = sorted(i - offset for i in found if offset <= i < offset + count)
+            if here:
+                entry[key] = here
+        here_voltas = [{**v, 'first': v['first'] - offset, 'last': v['last'] - offset} for v in voltas
+                       if v['first'] < offset + count and v['last'] >= offset] if part == 0 else []
+        if here_voltas:
+            entry['voltas'] = here_voltas
+        out.append(entry)
     return out
 
 

@@ -1,5 +1,6 @@
 # core/notation/jianpu/primitives.py — Note/duration primitives for Jianpu conversion.
 
+import re
 from typing import Optional
 
 from music21 import chord as m21chord, note as m21note, pitch as m21pitch
@@ -727,3 +728,19 @@ _ANACRUSIS_CODE_TO_UNITS: dict[str, int] = {
 # 安全上限：超过此数量的小节被认为是 MusicXML 解析异常（内部偏移错误）
 # 将在日志中发出警告并截断。600 小节 ≈ 150 拍 4/4 = 已足够容纳给小篇音乐。
 MAX_SANE_BARS = 600
+
+
+_VOLTA_LABEL_UNSAFE_RE = re.compile(r'[^0-9,.\- ]')
+
+
+def volta_label(number: str) -> str:
+    """Turn a MusicXML ending number into a bracket label: ``'1'`` → ``'1.'``.
+
+    MusicXML allows ``"1, 2"`` for an ending taken on several passes, so commas
+    and spaces survive; anything else is dropped rather than written into a
+    LilyPond string literal. Returns ``''`` when nothing printable is left.
+    """
+    label = _VOLTA_LABEL_UNSAFE_RE.sub('', str(number or '')).strip()
+    if not label:
+        return ''
+    return label if label.endswith('.') else f'{label}.'
