@@ -31,7 +31,7 @@ def test_only_the_first_voice_is_touched(tmp_path):
     ly = tmp_path / 's.ly'
     ly.write_text(_score(2, 3, second_voice=True), encoding='utf-8')
     inject_line_breaks_to_ly(ly, [3])
-    first, second = ly.read_text(encoding='utf-8').split('\n')
+    first, second = ly.read_text(encoding='utf-8').split('\n\\new Voice="X"')
     assert _breaks(first) and not _breaks(second)
 
 
@@ -74,3 +74,13 @@ def test_one_page_is_said_and_unknown_pages_are_left_to_lilypond(tmp_path, pages
     assert inject_line_breaks_to_ly(ly, [3], pages)
     text = ly.read_text(encoding='utf-8')
     assert (text.count('\\noPageBreak'), text.count('\\pageBreak')) == (kept, 0)
+
+
+def test_fixed_breaks_leave_the_note_spacing_alone(tmp_path):
+    # \noBreak would make LilyPond take a whole line for one measure when it looks for the common shortest duration.
+    ly = tmp_path / 's.ly'
+    ly.write_text(_score(2, 3), encoding='utf-8')
+    inject_line_breaks_to_ly(ly, [3])
+    voice = ly.read_text(encoding='utf-8').split('{', 1)[1]
+    assert voice.index('SpacingSpanner.common-shortest-duration') < voice.index('c4')
+    assert voice.split('c4', 1)[0].count('(') == voice.split('c4', 1)[0].count(')')

@@ -674,6 +674,41 @@ def _inject_voltas_into_voice_block(block: str, volta_brackets: 'list[dict]') ->
 # Line and page breaks — stages V3a, V3d
 # ──────────────────────────────────────────────────────────────────────────────
 
+# 音符间距以「常见最短时值」为基准：LilyPond 按可换行的小节线分段，取各段最短起音时值里出现最多的一个
+# （并列取短，不长于 base-shortest-duration；lily/spacing-spanner.cc）。\noBreak 让小节线不可换行，整行并成
+# 一段，行里一个八分音符就让全曲按八分排，自然宽度可大出两成。这里按同一条规则重算，改按小节分段。
+_SHORTEST_BY_MEASURE = r'''
+\override Score.SpacingSpanner.common-shortest-duration =
+#(lambda (spanner)
+   (let ((bars '()) (counts '()) (best #f)
+         (base (ly:grob-property spanner 'base-shortest-duration (ly:make-moment 3/16))))
+     (for-each
+      (lambda (col)
+        (let ((d (ly:grob-property col 'shortest-starter-duration #f))
+              (at (ly:grob-property col 'rhythmic-location #f)))
+          (if (and (pair? at) (ly:moment? d) (ly:moment<? ZERO-MOMENT d) (ly:moment<? d (ly:make-moment 1000)))
+              (let* ((bar (car at)) (seen (assv bar bars)))
+                (cond ((not seen) (set! bars (acons bar d bars)))
+                      ((ly:moment<? d (cdr seen)) (set-cdr! seen d)))))))
+      (let up ((g spanner))              ; the system is the outermost parent
+        (if (ly:grob? (ly:grob-parent g X)) (up (ly:grob-parent g X))
+            (ly:grob-array->list (ly:grob-object g 'columns)))))
+     (for-each
+      (lambda (entry)
+        (let ((seen (assoc (cdr entry) counts)))
+          (if seen (set-cdr! seen (1+ (cdr seen)))
+              (set! counts (acons (cdr entry) 1 counts)))))
+      bars)
+     (for-each
+      (lambda (c)
+        (if (or (not best) (> (cdr c) (cdr best))
+                (and (= (cdr c) (cdr best)) (ly:moment<? (car c) (car best))))
+            (set! best c)))
+      counts)
+     (if (and best (ly:moment<? (car best) base)) (car best) base)))
+'''
+
+
 def inject_line_breaks_to_ly(ly_path: Path, line_starts: 'list[int]',
                              page_starts: 'list[int] | None' = None) -> bool:
     """Make the PDF break its lines, and its pages, where the editor's page view does.
@@ -684,7 +719,8 @@ def inject_line_breaks_to_ly(ly_path: Path, line_starts: 'list[int]',
     block: LilyPond breaks the lines of all staves together. *page_starts* are
     those of them that begin a page after the first: these get a
     ``\\pageBreak`` and the other lines a ``\\noPageBreak``; None leaves the
-    pages to LilyPond.
+    pages to LilyPond. The notes keep the spacing they would have without the
+    ``\\noBreak``s (see _SHORTEST_BY_MEASURE).
 
     Returns whether the breaks were written. All of them are or none: with
     ``\\noBreak`` everywhere else, one that cannot be placed would leave a
@@ -703,7 +739,7 @@ def inject_line_breaks_to_ly(ly_path: Path, line_starts: 'list[int]',
         if block is None:
             LOGGER.info('inject_line_breaks_to_ly: some line starts have no bar marker; LilyPond breaks the lines itself')
             return False
-        ly_path.write_text(content[:start] + block + content[end:], encoding='utf-8')
+        ly_path.write_text(content[:start] + _SHORTEST_BY_MEASURE + block + content[end:], encoding='utf-8')
         return True
     except Exception as exc:
         LOGGER.warning('inject_line_breaks_to_ly failed: %s', exc)
