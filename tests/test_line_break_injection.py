@@ -56,3 +56,21 @@ def test_all_or_nothing(tmp_path, bars, wanted):
 
 def test_a_missing_file_is_not_an_error(tmp_path):
     assert inject_line_breaks_to_ly(tmp_path / 'none.ly', [2]) is False
+
+
+def test_page_starts_turn_the_page_and_the_other_lines_stay(tmp_path):
+    ly = tmp_path / 's.ly'
+    ly.write_text(_score(2, 3, 4, 5), encoding='utf-8')
+    assert inject_line_breaks_to_ly(ly, [3, 5], [5])
+    text = ly.read_text(encoding='utf-8')
+    assert re.findall(r'bar (\d+): %\}\s*((?:\\\w+ )+)', text) == [
+        ('2', '\\noBreak '), ('3', '\\break \\noPageBreak '), ('4', '\\noBreak '), ('5', '\\pageBreak ')]
+
+
+@pytest.mark.parametrize('pages, kept', [([], 1), (None, 0)])
+def test_one_page_is_said_and_unknown_pages_are_left_to_lilypond(tmp_path, pages, kept):
+    ly = tmp_path / 's.ly'
+    ly.write_text(_score(2, 3), encoding='utf-8')
+    assert inject_line_breaks_to_ly(ly, [3], pages)
+    text = ly.read_text(encoding='utf-8')
+    assert (text.count('\\noPageBreak'), text.count('\\pageBreak')) == (kept, 0)

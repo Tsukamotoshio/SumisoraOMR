@@ -755,22 +755,41 @@ def parse_meta_line_starts(header_text: str) -> list[int]:
     0-based measures of the text, the first line's left out, as
     with_meta_line_starts() wrote them. Defensive like parse_jianpu_meta_comment().
     """
+    return _meta_measures(header_text, 'line_starts') or []
+
+
+def parse_meta_page_starts(header_text: str) -> Optional[list[int]]:
+    """Those of the line starts that begin a page after the first (stage V3d).
+
+    [] when all is on one page; None when the file does not say, as one saved
+    before V3d, so that LilyPond turns the pages itself.
+    """
+    return _meta_measures(header_text, 'page_starts')
+
+
+def _meta_measures(header_text: str, key: str) -> Optional[list[int]]:
+    """The measure numbers stored under *key* in the meta line; None when missing or unusable."""
     for line in header_text.splitlines():
         if line.strip().startswith(_META_LINE_PREFIX):
             try:
-                starts = json.loads(line.strip()[len(_META_LINE_PREFIX):]).get('line_starts', [])
+                starts = json.loads(line.strip()[len(_META_LINE_PREFIX):])[key]
                 return sorted({i for i in starts if type(i) is int and i > 0})
-            except (ValueError, TypeError, AttributeError):
-                return []
-    return []
+            except (ValueError, TypeError, KeyError):
+                return None
+    return None
 
 
-def with_meta_line_starts(header_text: str, line_starts: Optional[list[int]]) -> str:
-    """*header_text* with ``line_starts`` in its meta line replaced, or removed when None or empty.
+def with_meta_line_starts(header_text: str, line_starts: Optional[list[int]],
+                          page_starts: Optional[list[int]] = None) -> str:
+    """*header_text* with the line and page starts in its meta line replaced.
 
-    Everything else in the line is kept. A header without a meta line gets one;
+    None or empty *line_starts* remove both; *page_starts* None (unknown) is
+    not stored, [] (one page) is. Everything else in the line is kept. A header without a meta line gets one;
     a malformed one (edited by hand) is left as it is.
     """
+    layout: dict = {'line_starts': line_starts} if line_starts else {}
+    if line_starts and page_starts is not None:
+        layout['page_starts'] = page_starts
     lines = header_text.splitlines()
     for i, line in enumerate(lines):
         if not line.strip().startswith(_META_LINE_PREFIX):
@@ -781,18 +800,18 @@ def with_meta_line_starts(header_text: str, line_starts: Optional[list[int]]) ->
             return header_text
         if not isinstance(meta, dict):
             return header_text
-        if (meta.pop('line_starts', None) or []) == (line_starts or []):
+        stored = {key: meta.pop(key) for key in ('line_starts', 'page_starts') if key in meta}
+        if stored == layout:
             return header_text
-        if line_starts:
-            meta['line_starts'] = line_starts
+        meta.update(layout)
         if meta:
             lines[i] = f'{_META_LINE_PREFIX} {json.dumps(meta, separators=(",", ":"))}'
         else:
             del lines[i]     # 这一行当初就是为断行加的
         return '\n'.join(lines) + '\n' if lines else ''
-    if not line_starts:
+    if not layout:
         return header_text
-    meta_line = f'{_META_LINE_PREFIX} {json.dumps({"line_starts": line_starts}, separators=(",", ":"))}'
+    meta_line = f'{_META_LINE_PREFIX} {json.dumps(layout, separators=(",", ":"))}'
     # 紧跟在 # 块后面，再留一个空行与正文隔开（_split_header 把它算进头部）
     head = header_text.rstrip()      # 分隔行可能带空格，留着它元数据行就落到正文里去了
     return f'{head}\n{meta_line}\n\n' if head else f'{meta_line}\n\n'
@@ -836,11 +855,19 @@ def render_editor_txt_to_pdf(txt_path: Path, work_dir: Path) -> tuple[Optional[P
     inject_volta_brackets_to_ly(ly, volta_brackets)
     starts = parse_meta_line_starts(header)
     if starts:       # 没存过断行的文件由 LilyPond 自己断
+        pages = parse_meta_page_starts(header)
+        page_bars: Optional[list[int]] = None
         try:
-            bars = line_start_bars(parse_jianpu_ly_text(body).sections, starts)
+            sections = parse_jianpu_ly_text(body).sections
+            bars = line_start_bars(sections, starts)
+            # 分页点必须都是行首；手改过的元数据对不上时，分页交给 LilyPond。
+            # 合并声部的谱也是：编辑器把每个声部各画一行谱表，PDF 里它们共用一行，页高不同。
+            merged = any(len(group) > 1 for group in voice_groups)
+            if pages is not None and not merged and set(pages) <= set(starts):
+                page_bars = line_start_bars(sections, pages)
         except ValueError:
             bars = None      # 解析器比 jianpu-ly 严：断行只是版面，不能因此不出 PDF
-        inject_line_breaks_to_ly(ly, bars or [])
+        inject_line_breaks_to_ly(ly, bars or [], page_bars)
     pdf = render_lilypond_pdf(ly)
     if pdf is None or not pdf.exists():
         return None, 'LilyPond 渲染失败'

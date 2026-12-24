@@ -266,18 +266,22 @@ class EditorService:
 
     # ── 保存 ─────────────────────────────────────────────────────────────────
 
-    def save(self, body: str, line_starts: Optional[list] = None) -> dict:
+    def save(self, body: str, line_starts: Optional[list] = None,
+             page_starts: Optional[list] = None) -> dict:
         """Write *body* under the file's header.
 
         *line_starts* are the measures (0-based) that begin a line in the page
         view of this very text (stage V3b); the header's meta line carries them
-        so the PDF breaks its lines there. None when the page could not be laid
+        so the PDF breaks its lines there. *page_starts* are those that begin
+        a page (stage V3d), None to let LilyPond turn the pages. None when the page could not be laid
         out: whatever an earlier save stored no longer fits the text, so it goes.
         """
         if self._current is None:
             return {'ok': False, 'error': 'no_file'}
         starts = [int(i) for i in line_starts or [] if isinstance(i, (int, float))]
-        self._header = with_meta_line_starts(self._header, starts)
+        pages = (None if page_starts is None
+                 else [int(i) for i in page_starts if isinstance(i, (int, float))])
+        self._header = with_meta_line_starts(self._header, starts, pages)
         try:
             with self._file_lock:
                 self._current.write_text(self._header + (body or ''), encoding='utf-8')
@@ -406,12 +410,13 @@ class EditorService:
 
     # ── 预览渲染（txt → LilyPond → PDF；完成推 editor_preview_ready）─────────
 
-    def render_preview(self, body: Optional[str] = None, line_starts: Optional[list] = None) -> dict:
-        """Render the CURRENT buffer. body 非 None 时先保存（预览即所见即所得；*line_starts* 见 save）。"""
+    def render_preview(self, body: Optional[str] = None, line_starts: Optional[list] = None,
+                       page_starts: Optional[list] = None) -> dict:
+        """Render the CURRENT buffer. body 非 None 时先保存（预览即所见即所得；断行与分页见 save）。"""
         if self._current is None:
             return {'ok': False, 'error': 'no_file'}
         if body is not None:
-            saved = self.save(body, line_starts)
+            saved = self.save(body, line_starts, page_starts)
             if not saved.get('ok'):
                 return saved
         txt = self._current

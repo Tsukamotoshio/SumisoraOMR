@@ -352,6 +352,7 @@ let edZoom = 1;
 // 不用 transform: scale()：理由同上，它不改变滚动范围；zoom 会。
 const ED_PAGE_STAFF_LENGTH = 190 / (5 * 25.4 / 72.27);   // 190 mm，以 LilyPond 的谱线间距（5 pt）计
 let edPageView = false;
+let edAligned = false;   // 屏幕上的各声部是否排成了系统（alignSystem 的结果）
 let edDrawnText = null;   // edRenders 对应的那份文本
 let edLoadGen = 0;        // 每打开一个文件加一：等待期间换了文件的保存要作废
 let edRenders = null;   // 最近一次画上去的投影（缩放拿它重画，不再过一趟桥）
@@ -398,7 +399,9 @@ async function edDrawRenders(renders, { reload = true } = {}) {
     // 留住实例：阶段4.2 的播放高亮要对每个分段调它自己的 redraw(note, true)。
     return new jr.JianpuSVGRender(render, {
       noteHeight: edPageView ? ED_NOTE_HEIGHT : Math.round(ED_NOTE_HEIGHT * edZoom),
-      ...(edPageView ? { staffLength: ED_PAGE_STAFF_LENGTH } : { lineWidth: widths[i] }),
+      // 阶段 V3d：画出 A4 纸页。各分段各排各的时候不画——一段一张纸，和 PDF 对不上。
+      ...(edPageView ? { staffLength: ED_PAGE_STAFF_LENGTH, paper: together || renders.length === 1 }
+        : { lineWidth: widths[i] }),
       layoutLater: together,
     }, staffs[i]);
   });
@@ -406,7 +409,8 @@ async function edDrawRenders(renders, { reload = true } = {}) {
   // 系统——叠放在一起（CSS 的 .ed-system）。各 staff 仍是容器的直接子元素：点击命中、
   // 选区与光标都按 container.children[分段] 找它。不换行（宽 0）或没对上时它返回 false，
   // 各声部照旧上下排开。
-  if (together && jr.JianpuSVGRender.alignSystem(edRenderers)) container.classList.add('ed-system');
+  edAligned = together && jr.JianpuSVGRender.alignSystem(edRenderers);
+  if (edAligned) container.classList.add('ed-system');
   edFitPage();
   [container.scrollTop, stage.scrollTop] = scrollTops;
   edRestoreScrollAnchor(anchor);   // 重排以后像素位置对不上同一段音乐，再按块对一次
@@ -457,21 +461,23 @@ function edRefitPage() {
 }
 
 /**
- * 阶段 V3b：*text* 在页面视图里每行从哪一小节开始（0 基，不含第一行）——存进文件，PDF 照它断行。
+ * 阶段 V3b、V3d：*text* 在页面视图里每行（lines）、每页（pages）从哪一小节开始（0 基，不含
+ * 第一行、第一页）——存进文件，PDF 照它断行、分页。
  * 与屏幕上正开着哪种视图无关：面板视图的断行随窗口宽度变，不能拿来排 PDF。
- * 排不出来（文本有错、各声部没对齐成系统、声部内换拍号另开了分段）时返回 null，由 LilyPond 自己断。
+ * 排不出来（文本有错、各声部没对齐成系统、声部内换拍号另开了分段）时两者都是 null，由 LilyPond 自己断。
  */
-async function edPageLineStarts(text) {
+async function edPageBreaks(text) {
+  const none = { lines: null, pages: null };
   let host = null;
   try {
     let renders = edDrawnText === text ? edRenders : null;
     if (!renders) {
       const r = await api().editor_graphical_data(text);
-      if (!r.ok) return null;
+      if (!r.ok) return none;
       renders = r.renders;
     }
-    if (renders.slice(1).some((r) => r.opensPart === false)) return null;
-    if (renders === edRenders && edPageView && edEditorVisible()) return edCommonLineStarts(edRenderers);
+    if (renders.slice(1).some((r) => r.opensPart === false)) return none;
+    if (renders === edRenders && edPageView && edEditorVisible()) return edCommonBreaks(edRenderers, edAligned);
     const jr = await edLoadJianpuRenderLib();
     // 屏幕外画一遍。要真的参与排版（不能 display:none），否则量不到文字宽度。
     host = document.createElement('div');
@@ -481,23 +487,29 @@ async function edPageLineStarts(text) {
       const staff = document.createElement('div');
       host.appendChild(staff);
       return new jr.JianpuSVGRender(render, {
-        noteHeight: ED_NOTE_HEIGHT, staffLength: ED_PAGE_STAFF_LENGTH, layoutLater: renders.length > 1,
+        noteHeight: ED_NOTE_HEIGHT, staffLength: ED_PAGE_STAFF_LENGTH, paper: true, layoutLater: renders.length > 1,
       }, staff);
     });
-    if (parts.length > 1) jr.JianpuSVGRender.alignSystem(parts);
-    return edCommonLineStarts(parts);
+    const aligned = parts.length > 1 && jr.JianpuSVGRender.alignSystem(parts);
+    return edCommonBreaks(parts, aligned);
   } catch (e) {
-    console.warn('page line starts', e);
-    return null;   // 断行只影响版面，不能让保存失败
+    console.warn('page breaks', e);
+    return none;   // 断行只影响版面，不能让保存失败
   } finally {
     if (host) host.remove();
   }
 }
 
-/** The line starts all parts share, or null when they break their lines apart. */
-function edCommonLineStarts(parts) {
+/**
+ * The line and page starts all parts share, or nulls when they break their lines apart.
+ * Parts not stacked as systems (*aligned* false) each fill pages of their own, which
+ * says nothing about the score's: their pages are null, for LilyPond to turn.
+ */
+function edCommonBreaks(parts, aligned) {
   const starts = parts.map((r) => r.lineStarts);
-  return starts.every((s) => s.join() === starts[0].join()) ? starts[0] : null;
+  const common = starts.every((s) => s.join() === starts[0].join());
+  if (!common) return { lines: null, pages: null };
+  return { lines: starts[0], pages: aligned || parts.length === 1 ? parts[0].pageStarts : null };
 }
 
 async function edSetPageView(on) {
@@ -2159,9 +2171,9 @@ async function edSave() {
   if (!edLoaded) return false;
   const text = $('ed-text').value;
   const gen = edLoadGen;
-  const starts = await edPageLineStarts(text);
+  const breaks = await edPageBreaks(text);
   if (gen !== edLoadGen) return false;   // 等待期间换了文件：这份文本不属于现在这个文件
-  const r = await api().editor_save(text, starts);
+  const r = await api().editor_save(text, breaks.lines, breaks.pages);
   if (r.ok) {
     edMarkSaved(text, gen);
     toast(t('w.ed.saved', { name: r.name }));
@@ -2176,9 +2188,9 @@ $('ed-render').addEventListener('click', async () => {
   if (!edLoaded) return;
   const text = $('ed-text').value;
   const gen = edLoadGen;
-  const starts = await edPageLineStarts(text);
+  const breaks = await edPageBreaks(text);
   if (gen !== edLoadGen) return;
-  const r = await api().editor_render_preview(text, starts);
+  const r = await api().editor_render_preview(text, breaks.lines, breaks.pages);
   if (!r.ok) { toast(t('w.ed.save_failed', { e: r.error || '' })); return; }
   edMarkSaved(text, gen);   // render 内部已保存
   edShowTab('pv', { reveal: true });

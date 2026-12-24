@@ -9,6 +9,7 @@ from core.render.renderer import (
     _build_editor_header,
     parse_jianpu_meta_comment,
     parse_meta_line_starts,
+    parse_meta_page_starts,
     with_meta_line_starts,
 )
 from webui.editor import EditorService, _split_header
@@ -77,3 +78,22 @@ def test_saving_stores_the_line_starts_and_a_text_without_a_layout_drops_them(tm
     assert service.load(str(path))['body'] == BODY
     assert service.save(BODY)['ok']
     assert path.read_text(encoding='utf-8').strip() == BODY.strip()
+
+
+@pytest.mark.parametrize('pages', [[], [4], None])
+def test_page_starts_travel_with_the_line_starts(pages):
+    after = with_meta_line_starts('# a note\n\n', [2, 4], pages)
+    assert (parse_meta_line_starts(after), parse_meta_page_starts(after)) == ([2, 4], pages)
+    assert with_meta_line_starts(after, [2, 4], pages) == after
+    assert 'page_starts' not in with_meta_line_starts(after, [2])       # an unknown layout drops the old one
+    assert '_meta_' not in with_meta_line_starts(after, None)
+
+
+def test_saving_stores_the_page_starts(tmp_path):
+    path = tmp_path / 's.jianpu.txt'
+    path.write_text(BODY, encoding='utf-8')
+    service = EditorService(cast(EventPusher, _Stub()), cast(FileWhitelist, _Stub()))
+    service.load(str(path))
+    assert service.save(BODY, [1, 2], [2])['ok']
+    head, _ = _split_header(path.read_text(encoding='utf-8'))
+    assert parse_meta_page_starts(head) == [2]

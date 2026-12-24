@@ -671,16 +671,20 @@ def _inject_voltas_into_voice_block(block: str, volta_brackets: 'list[dict]') ->
 
 
 # ──────────────────────────────────────────────────────────────────────────────
-# Line breaks — stage V3a
+# Line and page breaks — stages V3a, V3d
 # ──────────────────────────────────────────────────────────────────────────────
 
-def inject_line_breaks_to_ly(ly_path: Path, line_starts: 'list[int]') -> bool:
-    """Make the PDF break its lines where the editor's page view does.
+def inject_line_breaks_to_ly(ly_path: Path, line_starts: 'list[int]',
+                             page_starts: 'list[int] | None' = None) -> bool:
+    """Make the PDF break its lines, and its pages, where the editor's page view does.
 
     *line_starts* holds the bar numbers, as jianpu-ly's ``%{ bar N: %}``
     markers count them, that begin a line after the first. Each gets a
     ``\\break`` and every other marker a ``\\noBreak``, in the first \\new Voice
-    block: LilyPond breaks the lines of all staves together.
+    block: LilyPond breaks the lines of all staves together. *page_starts* are
+    those of them that begin a page after the first: these get a
+    ``\\pageBreak`` and the other lines a ``\\noPageBreak``; None leaves the
+    pages to LilyPond.
 
     Returns whether the breaks were written. All of them are or none: with
     ``\\noBreak`` everywhere else, one that cannot be placed would leave a
@@ -695,7 +699,7 @@ def inject_line_breaks_to_ly(ly_path: Path, line_starts: 'list[int]') -> bool:
         if span is None:
             return False
         start, end = span
-        block = _insert_line_breaks(content[start:end], line_starts)
+        block = _insert_line_breaks(content[start:end], line_starts, page_starts)
         if block is None:
             LOGGER.info('inject_line_breaks_to_ly: some line starts have no bar marker; LilyPond breaks the lines itself')
             return False
@@ -706,13 +710,21 @@ def inject_line_breaks_to_ly(ly_path: Path, line_starts: 'list[int]') -> bool:
         return False
 
 
-def _insert_line_breaks(block: str, line_starts: 'list[int]') -> 'str | None':
-    """*block* with its line breaks fixed, or None when a line start has no marker of its own."""
+def _insert_line_breaks(block: str, line_starts: 'list[int]',
+                        page_starts: 'list[int] | None' = None) -> 'str | None':
+    """*block* with its line and page breaks fixed, or None when a line start has no marker of its own."""
     numbers = [int(m.group(1)) for m in _BAR_MARKER_RE.finditer(block)]
     wanted = set(line_starts)
     # 不足一小节的百分号反复（`R4{ 1 2 }`）会让同一个编号出现两次；反复截在小节中间时，
     # 后半截没有标记。两种情况都说不准断在哪里。
     if len(set(numbers)) != len(numbers) or not wanted <= set(numbers):
         return None
-    return _BAR_MARKER_RE.sub(
-        lambda m: m.group(0) + (' \\break ' if int(m.group(1)) in wanted else ' \\noBreak '), block)
+
+    def command(bar: int) -> str:
+        if bar not in wanted:
+            return ' \\noBreak '
+        if page_starts is None:
+            return ' \\break '
+        return ' \\pageBreak ' if bar in page_starts else ' \\break \\noPageBreak '
+
+    return _BAR_MARKER_RE.sub(lambda m: m.group(0) + command(int(m.group(1))), block)
