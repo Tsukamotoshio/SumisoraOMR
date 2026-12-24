@@ -440,7 +440,8 @@ def inject_repeat_barlines_to_ly(
 
     repeat_info maps measure index → {'start': bool, 'end': bool}.
     'start' inserts \\bar ".|:" before the measure's first note.
-    'end'   inserts \\bar ":|." after  the measure's last note.
+    'end'   inserts \\bar ":|." after  the measure's last note; on the score's last
+    measure it takes the place of the final barline, which would override it.
     Adjacent end+start across a barline becomes \\bar ":|.|:".
     Only the first \\new Voice block is modified; LilyPond propagates the
     barline change to the shared staff automatically.
@@ -526,13 +527,13 @@ def _inject_barlines_into_voice_block(block: str, repeat_info: 'dict[int, dict[s
         elif has_start:
             injections.append((m.end(), f' {_START}'))
 
-    if matches:
-        last_N = max(int(m.group(1)) for m in matches)
-        last_mi = last_N - 1
+    # 反复在最后一小节结束：换掉终止线本身。写在它前面没有用——同一时刻的两条
+    # \bar，后一条覆盖前一条，PDF 上只剩终止线。
+    final_bar = _FINAL_BARLINE_RE.search(block)
+    if matches and final_bar:
+        last_mi = max(int(m.group(1)) for m in matches) - 1
         if repeat_info.get(last_mi, {}).get('end', False):
-            final_m = re.search(r'\|\s*\\bar\s*"\|\."\s*$', block.rstrip())
-            if final_m:
-                injections.append((final_m.start(), f'{_END} '))
+            block = f'{block[:final_bar.start()]}| {_END}{block[final_bar.end():]}'
 
     result = block
     for pos, text in sorted(injections, key=lambda x: x[0], reverse=True):
@@ -549,7 +550,8 @@ def _inject_barlines_into_voice_block(block: str, repeat_info: 'dict[int, dict[s
 # ──────────────────────────────────────────────────────────────────────────────
 
 _BAR_MARKER_RE = re.compile(r'\|\s*%\{\s*bar\s+(\d+)\s*:\s*%\}')
-_FINAL_BARLINE_RE = re.compile(r'\|\s*\\bar\s*"\|\."\s*$')
+# 终止线，或曲尾反复换上去的 `:|.`
+_FINAL_BARLINE_RE = re.compile(r'\|\s*\\bar\s*":?\|\."(?=\s*$)')
 
 
 def inject_volta_brackets_to_ly(ly_path: Path, volta_brackets: 'list[dict]') -> None:

@@ -11,6 +11,7 @@ from pathlib import Path
 from core.notation.jianpu.primitives import volta_label
 from core.render.jianpu_runner import (
     _first_voice_block_span,
+    _inject_barlines_into_voice_block,
     _inject_voltas_into_voice_block,
     _insert_repeat_bar_commands,
     inject_volta_brackets_to_ly,
@@ -59,6 +60,17 @@ class TestVoltaPlacement:
     def test_bracket_on_the_first_measure_is_prepended(self):
         out = _inject_voltas_into_voice_block(_block(4), [{'number': '1', 'first': 0, 'last': 1}])
         assert out.startswith(OPEN_1)
+
+    def test_repeat_on_the_last_measure_replaces_the_final_barline(self):
+        # Written before it, the later \bar "|." wins and the PDF loses the :|.
+        out = _inject_barlines_into_voice_block(_block(3), {2: {'start': False, 'end': True}})
+        assert out.count('\\bar ":|."') == 1
+        assert '\\bar "|."' not in out
+
+    def test_bracket_still_closes_before_a_final_repeat_barline(self):
+        block = _block(3).replace('"|."', '":|."')
+        out = _inject_voltas_into_voice_block(block, [{'number': '2', 'first': 2, 'last': 2}])
+        assert out.rstrip().endswith(CLOSE + ' | \\bar ":|."')
 
     def test_bracket_on_the_last_measure_closes_before_the_final_barline(self):
         # No marker follows the last measure, so the close has nowhere to hang
