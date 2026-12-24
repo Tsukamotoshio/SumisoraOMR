@@ -143,6 +143,8 @@ button { font-family: inherit; cursor: default; }
 .a4frame img { display: block; width: 100%; height: 100%; object-fit: contain; border-radius: 8px; }
 .graphical-container { max-width: 100%; overflow: auto; background: var(--card); border-radius: 8px; padding: 12px; }
 .graphical-container svg { display: block; }
+/* 阶段 V3b：保存时在这里按 PDF 的行宽排一遍，取每行从哪一小节开始 */
+.graphical-offscreen { position: fixed; left: -99999px; top: 0; width: 1600px; visibility: hidden; pointer-events: none; }
 .graphical-staff + .graphical-staff { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--border); }
 /* 阶段 V2h：一个系统里的各声部共用一套坐标，谱表叠放在同一格里。只有画出来的东西接点击
    （选区、光标、跳转闪烁这几块垫底的矩形除外），点空白处落到下面的声部或容器上。

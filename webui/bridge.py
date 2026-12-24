@@ -332,11 +332,11 @@ class Bridge:
     def editor_load_for_pdf(self, pdf_path: str) -> dict:
         return self._editor.load_for_pdf(pdf_path) if self._editor else {'ok': False}
 
-    def editor_save(self, body: str) -> dict:
-        return self._editor.save(body) if self._editor else {'ok': False}
+    def editor_save(self, body: str, line_starts: Optional[list] = None) -> dict:
+        return self._editor.save(body, line_starts) if self._editor else {'ok': False}
 
-    def editor_render_preview(self, body: Optional[str] = None) -> dict:
-        return self._editor.render_preview(body) if self._editor else {'ok': False}
+    def editor_render_preview(self, body: Optional[str] = None, line_starts: Optional[list] = None) -> dict:
+        return self._editor.render_preview(body, line_starts) if self._editor else {'ok': False}
 
     def editor_graphical_data(self, body: Optional[str] = None) -> dict:
         return self._editor.graphical_render_data(body) if self._editor else {'ok': False}

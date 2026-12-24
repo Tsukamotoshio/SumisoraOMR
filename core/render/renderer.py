@@ -748,6 +748,55 @@ def parse_jianpu_meta_comment(
     return [], {}, []
 
 
+def parse_meta_line_starts(header_text: str) -> list[int]:
+    """The measures that begin a line in the editor's page view (stage V3b), or [] when none are stored.
+
+    0-based measures of the text, the first line's left out, as
+    with_meta_line_starts() wrote them. Defensive like parse_jianpu_meta_comment().
+    """
+    for line in header_text.splitlines():
+        if line.strip().startswith(_META_LINE_PREFIX):
+            try:
+                starts = json.loads(line.strip()[len(_META_LINE_PREFIX):]).get('line_starts', [])
+                return sorted({i for i in starts if type(i) is int and i > 0})
+            except (ValueError, TypeError, AttributeError):
+                return []
+    return []
+
+
+def with_meta_line_starts(header_text: str, line_starts: Optional[list[int]]) -> str:
+    """*header_text* with ``line_starts`` in its meta line replaced, or removed when None or empty.
+
+    Everything else in the line is kept. A header without a meta line gets one;
+    a malformed one (edited by hand) is left as it is.
+    """
+    lines = header_text.splitlines()
+    for i, line in enumerate(lines):
+        if not line.strip().startswith(_META_LINE_PREFIX):
+            continue
+        try:
+            meta = json.loads(line.strip()[len(_META_LINE_PREFIX):])
+        except ValueError:
+            return header_text
+        if not isinstance(meta, dict):
+            return header_text
+        if (meta.pop('line_starts', None) or []) == (line_starts or []):
+            return header_text
+        if line_starts:
+            meta['line_starts'] = line_starts
+        if meta:
+            lines[i] = f'{_META_LINE_PREFIX} {json.dumps(meta, separators=(",", ":"))}'
+        else:
+            del lines[i]     # 这一行当初就是为断行加的
+        return '\n'.join(lines) + '\n' if lines else ''
+    if not line_starts:
+        return header_text
+    meta_line = f'{_META_LINE_PREFIX} {json.dumps({"line_starts": line_starts}, separators=(",", ":"))}'
+    # 紧跟在 # 块后面，再留一个空行与正文隔开（_split_header 把它算进头部）
+    head = header_text.rstrip()      # 分隔行可能带空格，留着它元数据行就落到正文里去了
+    return f'{head}\n{meta_line}\n\n' if head else f'{meta_line}\n\n'
+
+
 def _build_validation_annotation(errors: list) -> str:
     """Serialise the omr_validator error list into a ``%``-prefixed comment block to append to the editor file.
 

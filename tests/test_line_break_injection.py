@@ -1,0 +1,58 @@
+# tests/test_line_break_injection.py — fixing the PDF's line breaks in the
+# generated .ly (stage V3a). LilyPond itself is checked outside the suite.
+import re
+
+import pytest
+
+from core.render.jianpu_runner import (
+    _insert_repeat_bar_commands,
+    inject_line_breaks_to_ly,
+)
+
+
+def _score(*bars: int, second_voice: bool = False) -> str:
+    voice = 'c4 ' + ' '.join(f'| %{{ bar {n}: %}} c4' for n in bars) + ' | \\bar "|."'
+    score = f'\\new Voice="W" {{ {voice} }}'
+    return f'{score}\n\\new Voice="X" {{ {voice} }}' if second_voice else score
+
+
+def _breaks(text: str) -> dict[int, str]:
+    return {int(n): cmd for n, cmd in re.findall(r'bar (\d+): %\}\s*\\(break|noBreak)', text)}
+
+
+def test_every_marker_is_decided(tmp_path):
+    ly = tmp_path / 's.ly'
+    ly.write_text(_score(2, 3, 4, 5), encoding='utf-8')
+    assert inject_line_breaks_to_ly(ly, [3, 5])
+    assert _breaks(ly.read_text(encoding='utf-8')) == {2: 'noBreak', 3: 'break', 4: 'noBreak', 5: 'break'}
+
+
+def test_only_the_first_voice_is_touched(tmp_path):
+    ly = tmp_path / 's.ly'
+    ly.write_text(_score(2, 3, second_voice=True), encoding='utf-8')
+    inject_line_breaks_to_ly(ly, [3])
+    first, second = ly.read_text(encoding='utf-8').split('\n')
+    assert _breaks(first) and not _breaks(second)
+
+
+def test_repeat_barlines_already_in_place_are_kept(tmp_path):
+    ly = tmp_path / 's.ly'
+    repeats = {1: {'start': True, 'end': False}, 2: {'start': False, 'end': True}}
+    ly.write_text(_insert_repeat_bar_commands(_score(2, 3, 4), repeats), encoding='utf-8')
+    assert inject_line_breaks_to_ly(ly, [2])
+    text = ly.read_text(encoding='utf-8')
+    assert '\\bar ".|:"' in text and '\\bar ":|."' in text
+    assert text.count('\\break') == 1
+
+
+@pytest.mark.parametrize('bars, wanted', [((2, 3), [3, 9]), ((2, 2, 3), [3]), ((2, 3), [])])
+def test_all_or_nothing(tmp_path, bars, wanted):
+    ly = tmp_path / 's.ly'
+    before = _score(*bars)
+    ly.write_text(before, encoding='utf-8')
+    assert not inject_line_breaks_to_ly(ly, wanted)
+    assert ly.read_text(encoding='utf-8') == before
+
+
+def test_a_missing_file_is_not_an_error(tmp_path):
+    assert inject_line_breaks_to_ly(tmp_path / 'none.ly', [2]) is False

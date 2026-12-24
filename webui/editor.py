@@ -29,6 +29,7 @@ from core.notation.jianpu import (
     jianpu_doc_from_dict,
     jianpu_doc_to_dict,
     jianpu_section_to_render_json,
+    line_start_bars,
     parse_jianpu_ly_text,
     score_header,
     score_repeats,
@@ -274,9 +275,19 @@ class EditorService:
 
     # ── 保存 ─────────────────────────────────────────────────────────────────
 
-    def save(self, body: str) -> dict:
+    def save(self, body: str, line_starts: Optional[list] = None) -> dict:
+        """Write *body* under the file's header.
+
+        *line_starts* are the measures (0-based) that begin a line in the page
+        view of this very text (stage V3b); the header's meta line carries them
+        so the PDF breaks its lines there. None when the page could not be laid
+        out: whatever an earlier save stored no longer fits the text, so it goes.
+        """
         if self._current is None:
             return {'ok': False, 'error': 'no_file'}
+        from core.render.renderer import with_meta_line_starts
+        starts = [int(i) for i in line_starts or [] if isinstance(i, (int, float))]
+        self._header = with_meta_line_starts(self._header, starts)
         try:
             with self._file_lock:
                 self._current.write_text(self._header + (body or ''), encoding='utf-8')
@@ -406,12 +417,12 @@ class EditorService:
 
     # ── 预览渲染（txt → LilyPond → PDF；完成推 editor_preview_ready）─────────
 
-    def render_preview(self, body: Optional[str] = None) -> dict:
-        """Render the CURRENT buffer. body 非 None 时先保存（预览即所见即所得）。"""
+    def render_preview(self, body: Optional[str] = None, line_starts: Optional[list] = None) -> dict:
+        """Render the CURRENT buffer. body 非 None 时先保存（预览即所见即所得；*line_starts* 见 save）。"""
         if self._current is None:
             return {'ok': False, 'error': 'no_file'}
         if body is not None:
-            saved = self.save(body)
+            saved = self.save(body, line_starts)
             if not saved.get('ok'):
                 return saved
         txt = self._current
@@ -425,6 +436,7 @@ class EditorService:
                 try:
                     import tempfile
                     from core.render.jianpu_runner import (
+                        inject_line_breaks_to_ly,
                         inject_repeat_barlines_to_ly,
                         inject_volta_brackets_to_ly,
                         merge_polyphonic_jianpu_staves,
@@ -432,6 +444,7 @@ class EditorService:
                     from core.render.lilypond_runner import render_jianpu_ly, render_lilypond_pdf
                     from core.render.renderer import (
                         parse_jianpu_meta_comment,
+                        parse_meta_line_starts,
                         sanitize_generated_lilypond_file,
                     )
                     with tempfile.TemporaryDirectory(prefix='_editor_preview_',
@@ -460,6 +473,12 @@ class EditorService:
                             # 必须排在反复线之后：括号与反复线落在同一套小节标记上，
                             # 而跳跃括号的注入函数假定反复线已经在位（见其 docstring）。
                             inject_volta_brackets_to_ly(ly, volta_brackets)
+                            # V3b：照页面视图断行。没存过断行的文件由 LilyPond 自己断，与以前一样。
+                            starts = parse_meta_line_starts(self._header)
+                            if starts:
+                                _, text = _split_header(txt.read_text(encoding='utf-8-sig'))
+                                bars = line_start_bars(parse_jianpu_ly_text(text).sections, starts)
+                                inject_line_breaks_to_ly(ly, bars or [])
                             produced = render_lilypond_pdf(ly)
                             if produced is None or not produced.exists():
                                 error = 'LilyPond 渲染失败'

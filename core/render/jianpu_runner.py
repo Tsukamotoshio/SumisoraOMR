@@ -668,3 +668,51 @@ def _inject_voltas_into_voice_block(block: str, volta_brackets: 'list[dict]') ->
     if at_head:
         result = f'{_command(at_head)} ' + result
     return result
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Line breaks — stage V3a
+# ──────────────────────────────────────────────────────────────────────────────
+
+def inject_line_breaks_to_ly(ly_path: Path, line_starts: 'list[int]') -> bool:
+    """Make the PDF break its lines where the editor's page view does.
+
+    *line_starts* holds the bar numbers, as jianpu-ly's ``%{ bar N: %}``
+    markers count them, that begin a line after the first. Each gets a
+    ``\\break`` and every other marker a ``\\noBreak``, in the first \\new Voice
+    block: LilyPond breaks the lines of all staves together.
+
+    Returns whether the breaks were written. All of them are or none: with
+    ``\\noBreak`` everywhere else, one that cannot be placed would leave a
+    line running off the page. Never raises -- without them the PDF breaks its
+    own lines, as before.
+    """
+    if not line_starts:
+        return False
+    try:
+        content = ly_path.read_text(encoding='utf-8', errors='ignore')
+        span = _first_voice_block_span(content)
+        if span is None:
+            return False
+        start, end = span
+        block = _insert_line_breaks(content[start:end], line_starts)
+        if block is None:
+            LOGGER.info('inject_line_breaks_to_ly: some line starts have no bar marker; LilyPond breaks the lines itself')
+            return False
+        ly_path.write_text(content[:start] + block + content[end:], encoding='utf-8')
+        return True
+    except Exception as exc:
+        LOGGER.warning('inject_line_breaks_to_ly failed: %s', exc)
+        return False
+
+
+def _insert_line_breaks(block: str, line_starts: 'list[int]') -> 'str | None':
+    """*block* with its line breaks fixed, or None when a line start has no marker of its own."""
+    numbers = [int(m.group(1)) for m in _BAR_MARKER_RE.finditer(block)]
+    wanted = set(line_starts)
+    # 不足一小节的百分号反复（`R4{ 1 2 }`）会让同一个编号出现两次；反复截在小节中间时，
+    # 后半截没有标记。两种情况都说不准断在哪里。
+    if len(set(numbers)) != len(numbers) or not wanted <= set(numbers):
+        return None
+    return _BAR_MARKER_RE.sub(
+        lambda m: m.group(0) + (' \\break ' if int(m.group(1)) in wanted else ' \\noBreak '), block)

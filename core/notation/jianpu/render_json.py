@@ -133,7 +133,8 @@ def _body_repeats(section: 'JianpuSection', opens_part: bool, ends_part: bool) -
     Read off LilyPond's output for the same text: a repeat at the very start
     prints no ``|:``; every ending but the last of several closes with ``:|``; one at the
     end of the part is overprinted by the final barline. ``R3{ }`` without
-    endings is a percent repeat, whose signs the editor does not draw.
+    endings is a percent repeat, whose signs the editor does not draw;
+    ``uneven_percent`` tells of one that is not whole bars long.
     """
     starts: set[int] = set()
     ends: set[int] = set()
@@ -191,6 +192,7 @@ def _body_repeats(section: 'JianpuSection', opens_part: bool, ends_part: bool) -
     pos = bar - _anacrusis_quarters(section.time_sig)
     body_end = 0.0
     opened: dict[int, float] = {}    # 各小节开头的位置
+    uneven = False
     for index, measure in enumerate(section.measures):
         if any(item['at'] == index and item['token'] == 'A{' for item in words):
             body_end = pos
@@ -200,6 +202,8 @@ def _body_repeats(section: 'JianpuSection', opens_part: bool, ends_part: bool) -
         pos = (pos + sum(note.duration for note in measure)) % bar
         if index + 1 in percents:
             first, passes = percents[index + 1]
+            length = (pos - opened.get(first, pos)) % bar
+            uneven = uneven or min(length, bar - length) > 1e-6
             pos = (pos + (pos - opened.get(first, pos)) * (passes - 1)) % bar
         if index + 1 not in closers:
             pos = 0.0     # 普通小节线：写错时值的小节不能连累后面
@@ -207,7 +211,7 @@ def _body_repeats(section: 'JianpuSection', opens_part: bool, ends_part: bool) -
             joined.add(index)
     if ends_part:
         ends.discard(count - 1)
-    return {'starts': starts, 'ends': ends, 'joined': joined, 'voltas': voltas}
+    return {'starts': starts, 'ends': ends, 'joined': joined, 'voltas': voltas, 'uneven_percent': uneven}
 
 
 def score_repeats(
@@ -274,6 +278,29 @@ def score_repeats(
             entry['voltas'] = here_voltas
         out.append(entry)
     return out
+
+
+def line_start_bars(sections: 'list[JianpuSection]', line_starts: list[int]) -> 'list[int] | None':
+    """Line starts as jianpu-ly numbers bars (``%{ bar N: %}``), for inject_line_breaks_to_ly().
+
+    *line_starts* are 0-based measures of the text. A measure that a repeat
+    cuts off in mid-bar is not a bar of its own (``joined``). None when a line
+    starts in the middle of a bar or past the end of the first part, or when a
+    percent repeat shorter than a bar puts jianpu-ly's count out of step.
+    """
+    joined: set[int] = set()
+    count = 0
+    for i, section in enumerate(sections):
+        if i and section.opens_part:
+            break
+        marks = _body_repeats(section, count == 0, False)
+        if marks['uneven_percent']:
+            return None
+        joined.update(m + count for m in marks['joined'])
+        count += len(section.measures)
+    if any(start >= count or start - 1 in joined for start in line_starts):
+        return None
+    return [start + 1 - sum(1 for j in joined if j < start) for start in line_starts]
 
 
 def jianpu_section_to_render_json(

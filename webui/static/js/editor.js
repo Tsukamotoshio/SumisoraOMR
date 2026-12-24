@@ -352,6 +352,8 @@ let edZoom = 1;
 // 不用 transform: scale()：理由同上，它不改变滚动范围；zoom 会。
 const ED_PAGE_STAFF_LENGTH = 190 / (5 * 25.4 / 72.27);   // 190 mm，以 LilyPond 的谱线间距（5 pt）计
 let edPageView = false;
+let edDrawnText = null;   // edRenders 对应的那份文本
+let edLoadGen = 0;        // 每打开一个文件加一：等待期间换了文件的保存要作废
 let edRenders = null;   // 最近一次画上去的投影（缩放拿它重画，不再过一趟桥）
 
 /**
@@ -452,6 +454,50 @@ function edRefitPage() {
   const anchor = edScrollAnchor();
   edFitPage();
   edRestoreScrollAnchor(anchor);
+}
+
+/**
+ * 阶段 V3b：*text* 在页面视图里每行从哪一小节开始（0 基，不含第一行）——存进文件，PDF 照它断行。
+ * 与屏幕上正开着哪种视图无关：面板视图的断行随窗口宽度变，不能拿来排 PDF。
+ * 排不出来（文本有错、各声部没对齐成系统、声部内换拍号另开了分段）时返回 null，由 LilyPond 自己断。
+ */
+async function edPageLineStarts(text) {
+  let host = null;
+  try {
+    let renders = edDrawnText === text ? edRenders : null;
+    if (!renders) {
+      const r = await api().editor_graphical_data(text);
+      if (!r.ok) return null;
+      renders = r.renders;
+    }
+    if (renders.slice(1).some((r) => r.opensPart === false)) return null;
+    if (renders === edRenders && edPageView && edEditorVisible()) return edCommonLineStarts(edRenderers);
+    const jr = await edLoadJianpuRenderLib();
+    // 屏幕外画一遍。要真的参与排版（不能 display:none），否则量不到文字宽度。
+    host = document.createElement('div');
+    host.className = 'graphical-offscreen';
+    document.body.appendChild(host);
+    const parts = renders.map((render) => {
+      const staff = document.createElement('div');
+      host.appendChild(staff);
+      return new jr.JianpuSVGRender(render, {
+        noteHeight: ED_NOTE_HEIGHT, staffLength: ED_PAGE_STAFF_LENGTH, layoutLater: renders.length > 1,
+      }, staff);
+    });
+    if (parts.length > 1) jr.JianpuSVGRender.alignSystem(parts);
+    return edCommonLineStarts(parts);
+  } catch (e) {
+    console.warn('page line starts', e);
+    return null;   // 断行只影响版面，不能让保存失败
+  } finally {
+    if (host) host.remove();
+  }
+}
+
+/** The line starts all parts share, or null when they break their lines apart. */
+function edCommonLineStarts(parts) {
+  const starts = parts.map((r) => r.lineStarts);
+  return starts.every((s) => s.join() === starts[0].join()) ? starts[0] : null;
 }
 
 async function edSetPageView(on) {
@@ -744,7 +790,8 @@ async function edRenderGraphical({ quiet = false } = {}) {
     ph.parentElement.classList.remove('hidden');
     ph.textContent = t('w.ed.graphical_placeholder');
   }
-  const r = await api().editor_graphical_data($('ed-text').value);
+  const text = $('ed-text').value;
+  const r = await api().editor_graphical_data(text);
   if (seq !== edGraphicalSeq) return;  // 已有更新的一次渲染在路上，丢弃本次结果
   if (!r.ok) {
     if (quiet && edGraphicalRendered) return;  // 实时重绘遇到临时错误：保留旧画面
@@ -758,6 +805,7 @@ async function edRenderGraphical({ quiet = false } = {}) {
   try {
     if (seq !== edGraphicalSeq) return;
     await edDrawRenders(r.renders);
+    edDrawnText = text;
     // 阶段5.3a：常驻模型。文本侧发生改动 → 整份模型换新（文本是这一次编辑的
     // 源头）；图形侧编辑则反过来由模型生成文本。任一时刻只有一个方向在动，
     // 这样就不存在"两份表示互相同步"那种永远修不完的 bug（B4 第1条）。
@@ -993,6 +1041,7 @@ async function edPushModel(keepRef, fallbackIndex, lastRef) {
   edRunLint();
   clearTimeout(edGraphicalTimer);   // 作废可能还在等的那次文本触发重绘
   await edDrawRenders(r.renders);
+  edDrawnText = r.text;
   edReselect(keepRef, fallbackIndex, lastRef);
   edRenderCursor();
   edSyncHeaderForm();
@@ -2056,6 +2105,8 @@ export function edApplyLoad(r) {
   $('ed-pv-ph').textContent = t('w.ed.no_preview_yet');
   // 图形预览复位（换文件后旧渲染作废，切到该 tab 时才重新拉取，见 edRenderGraphical）
   clearTimeout(edGraphicalTimer);
+  edLoadGen += 1;
+  edDrawnText = null;
   edGraphicalSeq += 1;          // 作废上一个文件那次还在飞的渲染请求
   edGraphicalRendered = false;
   edGraphicalStale = false;
@@ -2099,11 +2150,20 @@ $('ed-open').addEventListener('click', async () => {
   edApplyLoad(r);
 });
 
+/** Clears the unsaved mark, unless the text went on changing while *text* was being saved. */
+function edMarkSaved(text, gen) {
+  if (gen === edLoadGen && $('ed-text').value === text) edSetDirty(false);
+}
+
 async function edSave() {
   if (!edLoaded) return false;
-  const r = await api().editor_save($('ed-text').value);
+  const text = $('ed-text').value;
+  const gen = edLoadGen;
+  const starts = await edPageLineStarts(text);
+  if (gen !== edLoadGen) return false;   // 等待期间换了文件：这份文本不属于现在这个文件
+  const r = await api().editor_save(text, starts);
   if (r.ok) {
-    edSetDirty(false);
+    edMarkSaved(text, gen);
     toast(t('w.ed.saved', { name: r.name }));
     return true;
   }
@@ -2114,9 +2174,13 @@ $('ed-save').addEventListener('click', edSave);
 
 $('ed-render').addEventListener('click', async () => {
   if (!edLoaded) return;
-  const r = await api().editor_render_preview($('ed-text').value);
+  const text = $('ed-text').value;
+  const gen = edLoadGen;
+  const starts = await edPageLineStarts(text);
+  if (gen !== edLoadGen) return;
+  const r = await api().editor_render_preview(text, starts);
   if (!r.ok) { toast(t('w.ed.save_failed', { e: r.error || '' })); return; }
-  edSetDirty(false);        // render 内部已保存
+  edMarkSaved(text, gen);   // render 内部已保存
   edShowTab('pv', { reveal: true });
   edPvView.close();
   edSyncPdfBar();
