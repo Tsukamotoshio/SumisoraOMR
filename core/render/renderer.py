@@ -22,6 +22,7 @@ from ..notation.jianpu import (
     format_jianpu_note_text,
     get_duration_render,
 )
+from .drawn_pdf import render_drawn_pdf
 from .lilypond_runner import (
     _fix_adjacent_backward_repeats_in_mxl,
     _fix_omr_artifacts_in_mxl,
@@ -569,11 +570,13 @@ def render_score_to_jianpu_pdf(
 ) -> tuple[bool, list[list[int]], dict[int, dict[str, bool]], list[dict]]:
     """
     Render a music21 score to jianpu PDF.
-    Tries in order: standard jianpu-ly → strict-timing → reportlab fallback → LilyPond markup fallback.
+    Tries in order: standard jianpu-ly → strict-timing → the editor's drawing
+    printed by headless Edge → reportlab fallback → LilyPond markup fallback.
 
     Returns (ok, voice_groups, repeat_barlines, volta_brackets) — the last
     three are only ever non-empty on the standard jianpu-ly path (the only one
-    that computes them); every fallback path returns empty defaults, since none
+    that computes them) and when the editor's drawing of that same text is
+    printed; every other fallback path returns empty defaults, since none
     of them produce multi-voice-aware or repeat-aware output for those to
     describe. Callers that persist the .jianpu.txt for later editor re-render
     (P1-4) need these to survive alongside it — see _save_editor_files.
@@ -638,6 +641,15 @@ def render_score_to_jianpu_pdf(
         log_message('MIDI 中转后的严格拍号路径仍失败，切换到备用简谱排版。', logging.WARNING)
     else:
         log_message('MIDI 中转后的严格拍号路径也失败，切换到备用简谱排版。', logging.WARNING)
+
+    # 阶段 V5b：先画标准文本（带反复与声部信息），它画不出再画严格拍号的。画出来的那一份
+    # 同时写回 txt_path：校对文件与 PDF 必须是同一份文本。
+    for text, groups, repeats, voltas in ((txt_content, _voice_groups, _repeat_barlines, _volta_brackets),
+                                          (strict_txt_content, [], {}, [])):
+        if text and render_drawn_pdf(str(text), title, output_pdf_path, temp_dir, repeats, voltas):
+            txt_path.write_text(str(text), encoding='utf-8')
+            log_message(f'LilyPond 未能排版，已按编辑器的排版生成简谱 PDF: {output_pdf_path.name}')
+            return True, groups, repeats, voltas
 
     font_name = register_pdf_font()
     try:

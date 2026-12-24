@@ -214,6 +214,9 @@ def run_worker() -> None:
         # ── 注入超分辨率引擎选择 ───────────────────────────────────────────────
         from core.image.sr_upscale import set_sr_engine  # noqa: PLC0415
         set_sr_engine(sr_engine_str)
+        # 上次转换被强行结束时，打印用的浏览器目录会留在 %TEMP%（core/render/drawn_pdf.py）
+        from core.render.drawn_pdf import sweep_profiles  # noqa: PLC0415
+        sweep_profiles()
 
         # ── 导入（延迟，避免在修补前触发 import-time 副作用）──────────────────
         from core.config import OMREngine  # noqa: PLC0415

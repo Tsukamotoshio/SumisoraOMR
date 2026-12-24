@@ -9,6 +9,9 @@ import { PdfView } from './pdfview.js';
 import { lintJianpuText, isHeaderLine, DYNAMIC_MARKS } from './jianpu-lint.js';
 import { jianpuPlayer, activeNotesAt } from './jianpu-play.js';
 import {
+  SCORE_FONTS, NOTE_HEIGHT, PAGE_STAFF_LENGTH, FIRST_INDENT, loadScoreFonts, canPage, drawPages, printSheets,
+} from './scorepage.js';
+import {
   EditHistory, KEY_TONICS, barQuarterLength, blankMeasureNotes, extractFragment,
   TIME_SIG_DENOMINATORS, formatKeyHeader, formatTimeSig, insertConsumingCommands,
   noteRef, orderBatch, parseKeyHeader, parseTimeSig, pasteMeasuresCommands,
@@ -331,21 +334,10 @@ async function edLoadJianpuRenderLib() {
     s.onerror = () => reject(new Error('jianpu-render load failed'));
     document.head.appendChild(s);
   });
-  // 阶段 V4a：字体先到齐再画——fork 量字宽来排版，量到替补字体的宽度就排错了，而且会被缓存。
-  // 每次画之前都等：样式表一变，浏览器会把字体退回未载入。载不到也照画，用替补字体。
-  const fonts = Promise.allSettled(['400 24px "Jianpu Digits"', '400 24px "Jianpu Text"', '700 24px "Jianpu Text"',
-    'italic 700 24px "Jianpu Text"', '400 24px "Jianpu Time"']
-    .map((font) => document.fonts.load(font).catch((e) => console.warn('score font', font, e))));
-  const [jr] = await Promise.all([_jianpuRenderLibPromise, fonts]);
+  // 阶段 V4a：字体先到齐再画。载不到也照画，用替补字体。
+  const [jr] = await Promise.all([_jianpuRenderLibPromise, loadScoreFonts()]);
   return jr;
 }
-
-// 阶段 V4a：PDF 用的那几款字体（app.css 的 @font-face）；中文歌词落到后面的字体上
-const ED_FONTS = {
-  digitFontFamily: '"Jianpu Digits", sans-serif',
-  textFontFamily: '"Jianpu Text", "Noto Sans SC", "Microsoft YaHei", sans-serif',
-  timeFontFamily: '"Jianpu Time"',
-};
 
 // ── 谱面缩放（阶段5.6c-1）────────────────────────────────
 // fork 里每一个尺寸——字号、基线、八度点偏移、减时线间距、连线缩放，
@@ -356,15 +348,11 @@ const ED_FONTS = {
 //
 // 为什么不用 CSS transform: scale()：那样横向滚动容器的**布局**宽度不变、只有
 // 绘制被放大，放大后谱面会溢出容器而滚动范围却没变，右半截掉根本看不到。
-const ED_NOTE_HEIGHT = 24;                              // 100% 时的基准字号
 const ED_ZOOM_STEPS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3];  // 离散档位，点一下跳一档
 let edZoom = 1;
 // 阶段 V3-pre：页面视图。照 PDF 的行宽排（A4 减去左右各 10 mm，合 108.1 个谱线间距），所以
 // 断行与面板多宽、缩放多少都无关；排好以后整张用 CSS zoom 缩放，100% = 正好占满面板宽度。
 // 不用 transform: scale()：理由同上，它不改变滚动范围；zoom 会。
-const ED_STAFF_SPACE_MM = 5 * 25.4 / 72.27;              // LilyPond 的谱线间距（5 pt）
-const ED_PAGE_STAFF_LENGTH = 190 / ED_STAFF_SPACE_MM;    // 190 mm
-const ED_FIRST_INDENT = 15 / ED_STAFF_SPACE_MM;          // LilyPond 默认的首行缩进 15 mm（阶段 V4c）
 let edPageView = false;
 let edAligned = false;   // 屏幕上的各声部是否排成了系统（alignSystem 的结果）
 let edDrawnText = null;   // edRenders 对应的那份文本
@@ -412,11 +400,11 @@ async function edDrawRenders(renders, { reload = true } = {}) {
     // 面板还没布局（宽 0）时给 0 = 不换行；它一有宽度，ResizeObserver 会按真实宽度重排。
     // 留住实例：阶段4.2 的播放高亮要对每个分段调它自己的 redraw(note, true)。
     return new jr.JianpuSVGRender(render, {
-      ...ED_FONTS,
-      firstIndent: ED_FIRST_INDENT,
-      noteHeight: edPageView ? ED_NOTE_HEIGHT : Math.round(ED_NOTE_HEIGHT * edZoom),
+      ...SCORE_FONTS,
+      firstIndent: FIRST_INDENT,
+      noteHeight: edPageView ? NOTE_HEIGHT : Math.round(NOTE_HEIGHT * edZoom),
       // 阶段 V3d：画出 A4 纸页。各分段各排各的时候不画——一段一张纸，和 PDF 对不上。
-      ...(edPageView ? { staffLength: ED_PAGE_STAFF_LENGTH, paper: together || renders.length === 1 }
+      ...(edPageView ? { staffLength: PAGE_STAFF_LENGTH, paper: together || renders.length === 1 }
         : { lineWidth: widths[i] }),
       layoutLater: together,
     }, staffs[i]);
@@ -492,11 +480,11 @@ async function edPageBreaks(text) {
       if (!r.ok) return none;
       renders = r.renders;
     }
-    if (renders.slice(1).some((r) => r.opensPart === false)) return none;
+    if (!canPage(renders)) return none;
     if (renders === edRenders && edPageView && edEditorVisible()) return edCommonBreaks(edRenderers, edAligned);
     const jr = await edLoadJianpuRenderLib();
     host = edOffscreenHost();
-    const { parts, aligned } = edDrawPages(jr, renders, host);
+    const { parts, aligned } = drawPages(jr, renders, host);
     return edCommonBreaks(parts, aligned);
   } catch (e) {
     console.warn('page breaks', e);
@@ -512,19 +500,6 @@ function edOffscreenHost() {
   host.className = 'graphical-offscreen';
   document.body.appendChild(host);
   return host;
-}
-
-/** Draws *renders* on A4 pages into *host*, as the page view does, whatever view is on screen. Not for sections that open no part. */
-function edDrawPages(jr, renders, host) {
-  const together = renders.length > 1;
-  const parts = renders.map((render) => {
-    const staff = document.createElement('div');
-    host.appendChild(staff);
-    return new jr.JianpuSVGRender(render, {
-      ...ED_FONTS, firstIndent: ED_FIRST_INDENT, noteHeight: ED_NOTE_HEIGHT, staffLength: ED_PAGE_STAFF_LENGTH, paper: true, layoutLater: together,
-    }, staff);
-  });
-  return { parts, aligned: together && jr.JianpuSVGRender.alignSystem(parts) };
 }
 
 /**
@@ -2261,17 +2236,15 @@ async function edExportAsDrawn() {
       return;
     }
     // 换拍号处另开的分段是接着奏的，各排各的纸会一段一页；页面视图这时同样不画纸
-    if (data.renders.slice(1).some((r) => r.opensPart === false)) {
+    if (!canPage(data.renders)) {
       toast(t('w.ed.export_as_drawn_meter'), { severity: 'error' });
       return;
     }
     const jr = await edLoadJianpuRenderLib();
     draft = edOffscreenHost();
-    const { parts, aligned } = edDrawPages(jr, data.renders, draft);
     sheets = document.createElement('div');
     sheets.id = 'score-print';
-    // 没排成系统的各声部各有各的纸，一份接一份地印
-    for (const group of aligned ? [parts] : parts.map((p) => [p])) sheets.append(...jr.JianpuSVGRender.printPages(group));
+    sheets.append(...printSheets(jr, drawPages(jr, data.renders, draft)));
     if (gen !== edLoadGen) return;   // 等待期间换了文件：别把这份印到那份的名下
     document.body.appendChild(sheets);
     const r = await api().editor_export_as_drawn(edLoadedPath);
