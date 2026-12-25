@@ -14,6 +14,7 @@ from .primitives import (
     infer_duration_dots,
     jianpu_note_to_midi,
     jianpu_note_token,
+    measure_tokens,
     jianpu_octave_symbol,
     key_header_tonic_semitone,
     normalize_jianpu_duration,
@@ -129,7 +130,7 @@ def build_jianpu_ly_text_from_measures(
     for i in range(0, len(measures), 4):
         line_measures = measures[i:i + 4]
         measure_texts = [
-            ' '.join(jianpu_note_token(note) for note in pad_measure_to_bar(
+            measure_tokens(pad_measure_to_bar(
                 m, (pickup_units if (i + mi) == 0 and pickup_units is not None else bar_units)
             ))
             for mi, m in enumerate(line_measures)
@@ -193,7 +194,7 @@ def _section_measure_lines(section: 'JianpuSection') -> list[str]:
             lines.append(' '.join(pending))
             pending = []
         pending.extend(by_boundary.get(index, []))
-        pending.append(' '.join(jianpu_note_token(note) for note in measure))
+        pending.append(measure_tokens(measure))
         following = by_boundary.get(index + 1, [])
         if not following or following[0] not in ('}', '|'):
             pending.append('|')
@@ -409,7 +410,7 @@ def build_jianpu_ly_text(score, title: str, use_strict_timing: bool = False,
             line_measures = padded[i:i + measures_per_line]
             try:
                 measure_texts = [
-                    ' '.join(jianpu_note_token(note) for note in m)
+                    measure_tokens(m)
                     for m in line_measures
                 ]
                 header.append(' | '.join(measure_texts) + ' |')

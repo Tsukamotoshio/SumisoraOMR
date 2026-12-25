@@ -12,7 +12,7 @@
 //   doc  = { title, composer, key_header, tempo, sections: [section, ...] }
 //   sect = { time_sig, measures: [[note, ...], ...] }
 //   note = { symbol, accidental, upper_dots, lower_dots, duration, duration_dots,
-//            midi, is_rest, lyrics, dynamic, hairpin_start, hairpin_end }
+//            midi, is_rest, lyrics, dynamic, hairpin_start, hairpin_end, tuplet, tuplet_end }
 //
 // 新字段不需要在这一侧逐个登记：cloneNote 用展开运算整份复制，命令只改自己负责
 // 的那几个字段，所以 lyrics（5.2.5）和力度/渐强渐弱（6.1a）都会原样活过图形编辑。真正
@@ -24,6 +24,7 @@
 
 import { DYNAMIC_MARKS } from './jianpu-lint.js';
 import { headerRepeats, putRepeats, shiftRepeats } from './jianpu-repeats.js';
+import { cutNotes, quarters, restFor, tupletAt, withTupletRests } from './jianpu-tuplets.js';
 
 /** 渐强 '<' / 渐弱 '>'，或 '' 表示这个音符上没有起点。 */
 const HAIRPIN_STARTS = new Set(['<', '>']);
@@ -642,14 +643,14 @@ export function insertConsumingCommands(doc, ref, note) {
 
   const TOL = 1e-9;
   const cmds = [];
-  let remaining = note.duration || 0;
+  let remaining = quarters(note);
   // 读指针在原数组上前进；而删除命令始终指向同一个下标——每删掉一个，后面的
   // 元素就顶上来，所以下标不动才是对的。
   let read = ref.index;
   const at = noteRef(ref.section, ref.measure, ref.index);
   while (remaining > TOL && read < measure.length) {
     const item = measure[read];
-    if (!item.is_rest && item.symbol !== '-') break;
+    if (item.tuplet || (!item.is_rest && item.symbol !== '-')) break;   // 连音占的拍数不动
     if ((item.duration || 0) <= remaining + TOL) {
       cmds.push({ type: 'delete_note', ref: at });
       remaining -= item.duration || 0;
@@ -696,8 +697,8 @@ export function selectionSpan(doc, sectionIndex, fromRef, toRef) {
   let endIndex = toRef.index;
   const tail = measures[endMeasure];
   while (endIndex + 1 < tail.length && tail[endIndex + 1].symbol === '-') endIndex += 1;
-  const aligned = startIndex === 0 && endIndex === tail.length - 1;
-  return { startMeasure, startIndex, endMeasure, endIndex, aligned };
+  const span = withTupletRests(measures, { startMeasure, startIndex, endMeasure, endIndex });
+  return { ...span, aligned: span.startIndex === 0 && span.endIndex === tail.length - 1 };
 }
 
 /**
@@ -725,9 +726,22 @@ export function extractFragment(doc, sectionIndex, span) {
     if (!measure) return null;
     const from = m === span.startMeasure ? span.startIndex : 0;
     const to = m === span.endMeasure ? span.endIndex : measure.length - 1;
-    for (let i = from; i <= to; i++) if (measure[i]) notes.push(cloneNote(measure[i]));
+    notes.push(...cutNotes(measure, from, to));
   }
   return notes.length ? { aligned: false, notes } : null;
+}
+
+/**
+ * The commands that type *note* at *ref*: in a tuplet it takes the place of what is there, with its length,
+ * syllables and marks;
+ * elsewhere see insertConsumingCommands.
+ */
+export function enterNoteCommands(doc, ref, note) {
+  const there = getNote(doc, ref);
+  if (!there || !there.tuplet) return insertConsumingCommands(doc, ref, note);
+  if (note.is_rest) return [{ type: 'restore_note', ref, note: restFor(there) }];
+  const { symbol, accidental, upper_dots, lower_dots } = note;
+  return [{ type: 'restore_note', ref, note: { ...there, symbol, accidental, upper_dots, lower_dots, midi: null, is_rest: false } }];
 }
 
 /**
@@ -740,6 +754,9 @@ export function extractFragment(doc, sectionIndex, span) {
  */
 export function pasteNotesCommands(doc, ref, notes) {
   if (!notes || !notes.length) return null;
+  const into = (((doc.sections[ref.section] || {}).measures || [])[ref.measure] || []);
+  const group = tupletAt(into, ref.index);
+  if (group && group.first !== ref.index) return null;   // 连音中间插不进东西
   const draft = JSON.parse(JSON.stringify(doc));
   const cmds = [];
   let index = ref.index;

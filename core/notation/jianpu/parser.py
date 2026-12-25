@@ -44,6 +44,10 @@ Rejected, each confirmed by rendering rather than by reading a warning:
 A key or tempo that changes once the music has started is refused too: the model
 holds one of each.
 
+**Tuplets** (stage 7.1), ``3[ q1 q1 q1 ]``, any number jianpu-ly takes. One has to
+end in the measure it began in, cannot hold another, and a mark goes after one of
+its notes: right after ``3[`` or ``]`` LilyPond puts it elsewhere.
+
 An *unfinished* hairpin is accepted although LilyPond drops it: it is
 representable, and it is the normal state of a line someone is still typing.
 The real-time linter is what warns about it.
@@ -146,6 +150,9 @@ def _tokenize(text: str) -> list[_Word]:
 # `A{ ... | ... }` 是跟在后面的跳跃房（一房/二房），房与房之间用 `|` 分隔。
 # 见 scripts/jianpu-ly.py 的 docstring 与它 1745 行起的实现。
 _REPEAT_OPEN_RE = re.compile(r'^R(?:[1-9][0-9]*)?\{$')
+
+# 连音 `3[ q1 q1 q1 ]`（7.1）
+_TUPLET_OPEN_RE = re.compile(r'^([2-9]|[1-9][0-9]+)\[$')
 
 
 def _decode_note_or_dash(word: _Word) -> JianpuNote:
@@ -274,6 +281,7 @@ def parse_jianpu_ly_text(body: str) -> JianpuDoc:
     sections: list[JianpuSection] = []
     current_section: JianpuSection | None = None
     current_measure: list[JianpuNote] = []
+    tuplet_number = tuplet_at = 0      # 正写着的连音：几连音，从本小节第几个音开始
     pending_lyrics: list[tuple[JianpuSection, str]] = []
     # 前面没有音符可挂的记号（小节开头/全曲开头），等下一个音符出现时挂上去——
     # 实测与写在那个音符后面逐像素一致，跨小节线也一样。
@@ -323,6 +331,13 @@ def parse_jianpu_ly_text(body: str) -> JianpuDoc:
         if current_measure:
             close_measure_on_bar()
 
+    open_tuplet: _Word | None = None
+
+    def reject_unclosed_tuplet() -> None:
+        """A tuplet has to end in the measure it began in: the model keeps it on that measure's notes."""
+        if open_tuplet is not None:
+            raise JianpuParseError('连音没有在本小节内结束，缺少 ]', open_tuplet.line, open_tuplet.col, open_tuplet.text)
+
     # 反复括号栈：元素是 'R'（反复本体）或 'A'（跳跃房）。jianpu-ly 不支持嵌套，
     # 栈最深就是一层，但用栈写出来比用两个布尔量更容易读懂闭合规则。
     open_blocks: list[str] = []
@@ -346,6 +361,20 @@ def parse_jianpu_ly_text(body: str) -> JianpuDoc:
 
     for word in words:
         text = word.text
+        if m := _TUPLET_OPEN_RE.match(text):
+            reject_unclosed_tuplet()      # 不能套连音：jianpu-ly 也不收
+            open_tuplet, tuplet_at = word, len(current_measure)
+            tuplet_number = int(m.group(1))
+            continue
+        if text == ']':
+            if open_tuplet is None or len(current_measure) == tuplet_at:
+                raise JianpuParseError('多出来的 ]，前面没有连音可以结束', word.line, word.col, word.text)
+            current_measure[-1].tuplet_end = True
+            open_tuplet = None
+            continue
+        if text in ('|', '}', 'A{', 'NextPart') or _REPEAT_OPEN_RE.match(text) or any(
+                r.match(text) for r in (_KEY_RE, _TEMPO_RE, _TIMESIG_RE)):
+            reject_unclosed_tuplet()
         if text == '|':
             # `A{ }` 里的 `|` 分隔的是两个跳跃房，不是普通小节线——jianpu-ly 读到
             # 它会把小节位置**倒回**房子开头（见其 1767 行起），而不是往后推进。
@@ -428,17 +457,24 @@ def parse_jianpu_ly_text(body: str) -> JianpuDoc:
             raise JianpuParseError('小节内容出现在拍号声明之前', word.line, word.col, text)
         if text.startswith('\\'):
             _check_mark_name(word)
+            # 紧跟在 3[ 或 ] 后面的记号 LilyPond 另行处理，落点与写在音符后面不同
+            if (open_tuplet and len(current_measure) == tuplet_at) or (
+                    not open_tuplet and current_measure and current_measure[-1].tuplet):
+                raise JianpuParseError('记号要写在连音里的音符后面', word.line, word.col, word.text)
             if current_measure:
                 _attach_mark(current_measure[-1], word)
             else:
                 pending_marks.append(word)
             continue
         note = _decode_note_or_dash(word)
+        if open_tuplet:
+            note.tuplet = tuplet_number
         current_measure.append(note)
         for mark in pending_marks:
             _attach_mark(note, mark)
         pending_marks.clear()
 
+    reject_unclosed_tuplet()
     reject_unclosed_repeats(words[-1] if words else None)
     reject_orphaned_marks()
     flush_pending_defensively()

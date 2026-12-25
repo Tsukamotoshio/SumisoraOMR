@@ -74,20 +74,18 @@ notes:
   {"accidental": 1, "intensity": 80, "jianpuNumber": 2, "length": 1.0, "octaveDot": 1, "pitch": 77, "ref": {"index": 0, "measure": 21}, "start": 63.0}
   {"accidental": 0, "intensity": 80, "jianpuNumber": 2, "length": 1.0, "octaveDot": 1, "pitch": 76, "ref": {"index": 1, "measure": 21}, "start": 64.0}
   {"accidental": 0, "intensity": 80, "jianpuNumber": 1, "length": 1.0, "octaveDot": 1, "pitch": 74, "ref": {"index": 2, "measure": 21}, "start": 65.0}
-  {"accidental": 0, "intensity": 80, "jianpuNumber": 4, "length": 0.25, "octaveDot": 1, "pitch": 79, "ref": {"index": 0, "measure": 22}, "start": 66.0}
-  {"accidental": 0, "intensity": 80, "jianpuNumber": 5, "length": 0.25, "octaveDot": 1, "pitch": 81, "ref": {"index": 2, "measure": 22}, "start": 66.375}
-  {"accidental": 0, "intensity": 80, "jianpuNumber": 4, "length": 0.25, "octaveDot": 1, "pitch": 79, "ref": {"index": 4, "measure": 22}, "start": 66.75}
-  {"accidental": 1, "intensity": 80, "jianpuNumber": 5, "length": 1.0, "octaveDot": 1, "pitch": 82, "ref": {"index": 6, "measure": 22}, "start": 67.125}
-  {"accidental": 1, "intensity": 80, "jianpuNumber": 5, "length": 0.75, "octaveDot": 1, "pitch": 82, "ref": {"index": 7, "measure": 22}, "start": 68.125}
-  {"accidental": 1, "intensity": 80, "jianpuNumber": 5, "length": 0.125, "octaveDot": 1, "pitch": 82, "ref": {"index": 8, "measure": 22}, "start": 68.875}
+  {"accidental": 0, "intensity": 80, "jianpuNumber": 4, "length": 0.3333333333333333, "octaveDot": 1, "pitch": 79, "ref": {"index": 0, "measure": 22}, "start": 66.0}
+  {"accidental": 0, "intensity": 80, "jianpuNumber": 5, "length": 0.3333333333333333, "octaveDot": 1, "pitch": 81, "ref": {"index": 1, "measure": 22}, "start": 66.33333333333333}
+  {"accidental": 0, "intensity": 80, "jianpuNumber": 4, "length": 0.3333333333333333, "octaveDot": 1, "pitch": 79, "ref": {"index": 2, "measure": 22}, "start": 66.66666666666667}
+  {"accidental": 1, "intensity": 80, "jianpuNumber": 5, "length": 1.0, "octaveDot": 1, "pitch": 82, "ref": {"index": 3, "measure": 22}, "start": 67.0}
+  {"accidental": 1, "intensity": 80, "jianpuNumber": 5, "length": 1.0, "octaveDot": 1, "pitch": 82, "ref": {"index": 4, "measure": 22}, "start": 68.0}
   {"accidental": 0, "intensity": 80, "jianpuNumber": 7, "length": 2.0, "octaveDot": 0, "pitch": 73, "ref": {"index": 0, "measure": 23}, "start": 69.0}
   {"accidental": 0, "intensity": 80, "jianpuNumber": 1, "length": 1.0, "octaveDot": 1, "pitch": 74, "ref": {"index": 2, "measure": 23}, "start": 71.0}
-  {"accidental": 0, "intensity": 80, "jianpuNumber": 2, "length": 0.25, "octaveDot": 1, "pitch": 76, "ref": {"index": 0, "measure": 24}, "start": 72.0}
-  {"accidental": 0, "intensity": 80, "jianpuNumber": 4, "length": 0.25, "octaveDot": 1, "pitch": 79, "ref": {"index": 2, "measure": 24}, "start": 72.375}
-  {"accidental": 0, "intensity": 80, "jianpuNumber": 2, "length": 0.25, "octaveDot": 1, "pitch": 76, "ref": {"index": 4, "measure": 24}, "start": 72.75}
-  {"accidental": 0, "intensity": 80, "jianpuNumber": 1, "length": 1.0, "octaveDot": 1, "pitch": 74, "ref": {"index": 6, "measure": 24}, "start": 73.125}
-  {"accidental": 0, "intensity": 80, "jianpuNumber": 7, "length": 0.75, "octaveDot": 0, "pitch": 73, "ref": {"index": 7, "measure": 24}, "start": 74.125}
-  {"accidental": 0, "intensity": 80, "jianpuNumber": 7, "length": 0.125, "octaveDot": 0, "pitch": 73, "ref": {"index": 8, "measure": 24}, "start": 74.875}
+  {"accidental": 0, "intensity": 80, "jianpuNumber": 2, "length": 0.3333333333333333, "octaveDot": 1, "pitch": 76, "ref": {"index": 0, "measure": 24}, "start": 72.0}
+  {"accidental": 0, "intensity": 80, "jianpuNumber": 4, "length": 0.3333333333333333, "octaveDot": 1, "pitch": 79, "ref": {"index": 1, "measure": 24}, "start": 72.33333333333333}
+  {"accidental": 0, "intensity": 80, "jianpuNumber": 2, "length": 0.3333333333333333, "octaveDot": 1, "pitch": 76, "ref": {"index": 2, "measure": 24}, "start": 72.66666666666667}
+  {"accidental": 0, "intensity": 80, "jianpuNumber": 1, "length": 1.0, "octaveDot": 1, "pitch": 74, "ref": {"index": 3, "measure": 24}, "start": 73.0}
+  {"accidental": 0, "intensity": 80, "jianpuNumber": 7, "length": 1.0, "octaveDot": 0, "pitch": 73, "ref": {"index": 4, "measure": 24}, "start": 74.0}
   {"accidental": 0, "intensity": 80, "jianpuNumber": 7, "length": 2.0, "octaveDot": 0, "pitch": 73, "ref": {"index": 0, "measure": 25}, "start": 75.0}
   {"accidental": 0, "intensity": 80, "jianpuNumber": 1, "length": 1.0, "octaveDot": 1, "pitch": 74, "ref": {"index": 2, "measure": 25}, "start": 77.0}
 slots:
@@ -173,27 +171,19 @@ slots:
   {"dashes": 0, "dots": 0, "duration": 1.0, "is_dash": false, "is_rest": false, "lines": 0, "ref": {"index": 0, "measure": 21}, "start": 63.0}
   {"dashes": 0, "dots": 0, "duration": 1.0, "is_dash": false, "is_rest": false, "lines": 0, "ref": {"index": 1, "measure": 21}, "start": 64.0}
   {"dashes": 0, "dots": 0, "duration": 1.0, "is_dash": false, "is_rest": false, "lines": 0, "ref": {"index": 2, "measure": 21}, "start": 65.0}
-  {"dashes": 0, "dots": 0, "duration": 0.25, "is_dash": false, "is_rest": false, "lines": 2, "ref": {"index": 0, "measure": 22}, "start": 66.0}
-  {"dashes": 0, "dots": 0, "duration": 0.125, "is_dash": false, "is_rest": true, "lines": 3, "ref": {"index": 1, "measure": 22}, "start": 66.25}
-  {"dashes": 0, "dots": 0, "duration": 0.25, "is_dash": false, "is_rest": false, "lines": 2, "ref": {"index": 2, "measure": 22}, "start": 66.375}
-  {"dashes": 0, "dots": 0, "duration": 0.125, "is_dash": false, "is_rest": true, "lines": 3, "ref": {"index": 3, "measure": 22}, "start": 66.625}
-  {"dashes": 0, "dots": 0, "duration": 0.25, "is_dash": false, "is_rest": false, "lines": 2, "ref": {"index": 4, "measure": 22}, "start": 66.75}
-  {"dashes": 0, "dots": 0, "duration": 0.125, "is_dash": false, "is_rest": true, "lines": 3, "ref": {"index": 5, "measure": 22}, "start": 67.0}
-  {"dashes": 0, "dots": 0, "duration": 1.0, "is_dash": false, "is_rest": false, "lines": 0, "ref": {"index": 6, "measure": 22}, "start": 67.125}
-  {"dashes": 0, "dots": 1, "duration": 0.75, "is_dash": false, "is_rest": false, "lines": 1, "ref": {"index": 7, "measure": 22}, "start": 68.125}
-  {"dashes": 0, "dots": 0, "duration": 0.125, "is_dash": false, "is_rest": false, "lines": 3, "ref": {"index": 8, "measure": 22}, "start": 68.875}
+  {"dashes": 0, "dots": 0, "duration": 0.3333333333333333, "is_dash": false, "is_rest": false, "lines": 1, "ref": {"index": 0, "measure": 22}, "start": 66.0}
+  {"dashes": 0, "dots": 0, "duration": 0.3333333333333333, "is_dash": false, "is_rest": false, "lines": 1, "ref": {"index": 1, "measure": 22}, "start": 66.33333333333333}
+  {"dashes": 0, "dots": 0, "duration": 0.3333333333333333, "is_dash": false, "is_rest": false, "lines": 1, "ref": {"index": 2, "measure": 22}, "start": 66.66666666666667}
+  {"dashes": 0, "dots": 0, "duration": 1.0, "is_dash": false, "is_rest": false, "lines": 0, "ref": {"index": 3, "measure": 22}, "start": 67.0}
+  {"dashes": 0, "dots": 0, "duration": 1.0, "is_dash": false, "is_rest": false, "lines": 0, "ref": {"index": 4, "measure": 22}, "start": 68.0}
   {"dashes": 0, "dots": 0, "duration": 1.0, "is_dash": false, "is_rest": false, "lines": 0, "ref": {"index": 0, "measure": 23}, "start": 69.0}
   {"dashes": 0, "dots": 0, "duration": 1.0, "is_dash": true, "is_rest": false, "lines": 0, "ref": {"index": 1, "measure": 23}, "start": 70.0}
   {"dashes": 0, "dots": 0, "duration": 1.0, "is_dash": false, "is_rest": false, "lines": 0, "ref": {"index": 2, "measure": 23}, "start": 71.0}
-  {"dashes": 0, "dots": 0, "duration": 0.25, "is_dash": false, "is_rest": false, "lines": 2, "ref": {"index": 0, "measure": 24}, "start": 72.0}
-  {"dashes": 0, "dots": 0, "duration": 0.125, "is_dash": false, "is_rest": true, "lines": 3, "ref": {"index": 1, "measure": 24}, "start": 72.25}
-  {"dashes": 0, "dots": 0, "duration": 0.25, "is_dash": false, "is_rest": false, "lines": 2, "ref": {"index": 2, "measure": 24}, "start": 72.375}
-  {"dashes": 0, "dots": 0, "duration": 0.125, "is_dash": false, "is_rest": true, "lines": 3, "ref": {"index": 3, "measure": 24}, "start": 72.625}
-  {"dashes": 0, "dots": 0, "duration": 0.25, "is_dash": false, "is_rest": false, "lines": 2, "ref": {"index": 4, "measure": 24}, "start": 72.75}
-  {"dashes": 0, "dots": 0, "duration": 0.125, "is_dash": false, "is_rest": true, "lines": 3, "ref": {"index": 5, "measure": 24}, "start": 73.0}
-  {"dashes": 0, "dots": 0, "duration": 1.0, "is_dash": false, "is_rest": false, "lines": 0, "ref": {"index": 6, "measure": 24}, "start": 73.125}
-  {"dashes": 0, "dots": 1, "duration": 0.75, "is_dash": false, "is_rest": false, "lines": 1, "ref": {"index": 7, "measure": 24}, "start": 74.125}
-  {"dashes": 0, "dots": 0, "duration": 0.125, "is_dash": false, "is_rest": false, "lines": 3, "ref": {"index": 8, "measure": 24}, "start": 74.875}
+  {"dashes": 0, "dots": 0, "duration": 0.3333333333333333, "is_dash": false, "is_rest": false, "lines": 1, "ref": {"index": 0, "measure": 24}, "start": 72.0}
+  {"dashes": 0, "dots": 0, "duration": 0.3333333333333333, "is_dash": false, "is_rest": false, "lines": 1, "ref": {"index": 1, "measure": 24}, "start": 72.33333333333333}
+  {"dashes": 0, "dots": 0, "duration": 0.3333333333333333, "is_dash": false, "is_rest": false, "lines": 1, "ref": {"index": 2, "measure": 24}, "start": 72.66666666666667}
+  {"dashes": 0, "dots": 0, "duration": 1.0, "is_dash": false, "is_rest": false, "lines": 0, "ref": {"index": 3, "measure": 24}, "start": 73.0}
+  {"dashes": 0, "dots": 0, "duration": 1.0, "is_dash": false, "is_rest": false, "lines": 0, "ref": {"index": 4, "measure": 24}, "start": 74.0}
   {"dashes": 0, "dots": 0, "duration": 1.0, "is_dash": false, "is_rest": false, "lines": 0, "ref": {"index": 0, "measure": 25}, "start": 75.0}
   {"dashes": 0, "dots": 0, "duration": 1.0, "is_dash": true, "is_rest": false, "lines": 0, "ref": {"index": 1, "measure": 25}, "start": 76.0}
   {"dashes": 0, "dots": 0, "duration": 1.0, "is_dash": false, "is_rest": false, "lines": 0, "ref": {"index": 2, "measure": 25}, "start": 77.0}
@@ -202,6 +192,9 @@ tempos:
 timeSignatures:
   {"denominator": 4, "numerator": 3, "start": 0}
 totalLength: 78.0
+tuplets:
+  {"end": 67.0, "number": 3, "start": 66.0}
+  {"end": 73.0, "number": 3, "start": 72.0}
 # section 1
 keySignatures:
   {"key": 2, "label": "6=B", "start": 0}

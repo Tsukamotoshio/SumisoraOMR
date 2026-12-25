@@ -11,6 +11,7 @@ job, not this conversion function's. Callers pick which section to convert.
 from __future__ import annotations
 
 import re
+from fractions import Fraction
 from typing import TYPE_CHECKING
 
 from .primitives import (
@@ -199,7 +200,7 @@ def _body_repeats(section: 'JianpuSection', opens_part: bool, ends_part: bool) -
         elif index in house_starts:
             pos = body_end
         opened[index] = pos
-        pos = (pos + sum(note.duration for note in measure)) % bar
+        pos = (pos + float(sum(note.quarters for note in measure))) % bar
         if index + 1 in percents:
             first, passes = percents[index + 1]
             length = (pos - opened.get(first, pos)) % bar
@@ -340,7 +341,8 @@ def jianpu_section_to_render_json(
     """
     notes: list[dict] = []
     slots: list[dict] = []
-    start = 0.0
+    tuplets: list[dict] = []
+    at = Fraction(0)     # 按分数累加：三连音的三分之一加起来仍是整拍
     # The entry the next `-` lengthens: the note it follows, or None after a
     # rest or a note that is not drawn. Tracking it explicitly rather than
     # reaching for notes[-1] is the whole point -- notes[-1] is still the last
@@ -361,10 +363,16 @@ def jianpu_section_to_render_json(
             # the token itself -- `q1.` as one underline and a dot -- rather
             # than re-deriving a notation from the duration on its own.
             lines, dots, dashes = jianpu_token_shape(note)
+            start, length = float(at), float(note.quarters)
+            at += note.quarters
+            if note.tuplet:
+                if not (note_index and tuplets and tuplets[-1]['open']):
+                    tuplets.append({'start': start, 'number': note.tuplet, 'open': True})
+                tuplets[-1].update(end=float(at), open=not note.tuplet_end)
             slots.append({
                 'start': start,
                 'ref': {'measure': measure_index, 'index': note_index},
-                'duration': note.duration,
+                'duration': length,
                 'is_rest': note.is_rest,
                 'is_dash': note.symbol == '-',
                 'lines': lines,
@@ -373,17 +381,15 @@ def jianpu_section_to_render_json(
             })
             if note.is_rest:
                 sustained = None
-                start += note.duration
                 continue
             if note.symbol == '-':
                 if sustained is not None:
-                    sustained['length'] += note.duration
-                start += note.duration
+                    sustained['length'] += length
                 continue
             sustained = None
             if note.midi is not None:
                 entry = {
-                    'start': start, 'length': note.duration,
+                    'start': start, 'length': length,
                     'pitch': note.midi, 'intensity': 80,
                     # Where this drawn note came from in the model. The
                     # projection is lossy — rests vanish, dashes fold into the
@@ -421,7 +427,6 @@ def jianpu_section_to_render_json(
                     entry['hairpinEnd'] = True
                 notes.append(entry)
                 sustained = entry
-            start += note.duration
 
     numerator, denominator = _parse_time_sig(section.time_sig)
     out: dict = {
@@ -434,7 +439,7 @@ def jianpu_section_to_render_json(
         # comes out as an empty staff, with no rests for a cursor to stand on.
         # Our fork of JianpuRender reads this to fill the tail (see its
         # jianpu_info.ts `totalLength`).
-        'totalLength': start,
+        'totalLength': float(at),
         # `key` is the relative-major pitch class, which is what the renderer
         # would map MIDI back to a digit with (only a fallback now: every
         # note carries its written form above) — but it is strictly less than the
@@ -458,6 +463,8 @@ def jianpu_section_to_render_json(
     anacrusis = _anacrusis_quarters(section.time_sig)
     if anacrusis:
         out['anacrusis'] = anacrusis
+    if tuplets:
+        out['tuplets'] = [{key: t[key] for key in ('start', 'end', 'number')} for t in tuplets]
     lyrics = _section_lyrics(section, slots)
     if lyrics:
         out['lyrics'] = lyrics

@@ -4,7 +4,7 @@ from typing import Optional
 
 from music21 import chord as m21chord, dynamics as m21dynamics, note as m21note, stream
 
-from ...config import JianpuNote
+from ...config import ALLOWED_JIANPU_DURATIONS, JianpuNote
 from ...utils import log_message
 from .primitives import (
     DYNAMIC_MARKS,
@@ -37,6 +37,46 @@ def strip_grace_notes(score) -> int:
             container.remove(el)
             removed += 1
     return removed
+
+
+def _triplet_members(elements: list, measure_length: float) -> dict[int, tuple[float, bool]]:
+    """The notes and rests of one voice's measure that are in triplets: id -> (written length, whether it ends one).
+
+    Only triplets as written on a page: marked where they end in the score,
+    filling a plain note value and inside the measure. One whose notes overlap
+    has a misread rhythm, and there bracketing some of them would make the rest
+    worse: it gives none. Nor does one that also has tuplets left unbracketed:
+    those are rounded, and only a measure rounded as a whole comes out full.
+    What is not returned is written as if there were no
+    tuplets, like tuplets of other numbers.
+    """
+    tol = 0.01
+    ordered = sorted((e for e in elements if e.duration.quarterLength > 0), key=lambda e: float(e.offset))
+    end = 0.0
+    for element in ordered:
+        if float(element.offset) < end - tol:
+            return {}
+        end = float(element.offset) + float(element.duration.quarterLength)
+    members: dict[int, tuple[float, bool]] = {}
+    run: list = []
+    for element in ordered:
+        marks = element.duration.tuplets
+        if len(marks) != 1 or (marks[0].numberNotesActual, marks[0].numberNotesNormal) != (3, 2):
+            run = []
+            continue
+        if run and abs(float(run[-1].offset + run[-1].duration.quarterLength - element.offset)) > tol:
+            run = []
+        run.append(element)
+        if marks[0].type in ('stop', 'startStop'):
+            written = [float(e.duration.quarterLength * 3 / 2) for e in run]
+            if (len(run) > 1 and element.offset + element.duration.quarterLength <= measure_length + tol
+                    and all(w in ALLOWED_JIANPU_DURATIONS for w in written)
+                    and sum(written) / 3 in ALLOWED_JIANPU_DURATIONS and not infer_duration_dots(sum(written) / 3)):
+                for e, length in zip(run, written, strict=True):
+                    members[id(e)] = (length, e is run[-1])
+            run = []
+    rounded = any(e.duration.tuplets and id(e) not in members and e.offset < measure_length - tol for e in ordered)
+    return {} if rounded else members
 
 
 def _canonical_offset(seen: dict[int, float], offset: float) -> float:
@@ -307,7 +347,7 @@ def _attach_dynamics_to_measures(measures: list[list[JianpuNote]],
         running = 0.0
         for note in notes:
             starts.append(running)
-            running += float(note.duration or 0.0)
+            running += float(note.quarters)
         for offset, value in pending:
             target = next((i for i, start in enumerate(starts) if start >= offset - tol), None)
             if target is None:
@@ -493,6 +533,7 @@ def extract_jianpu_measures(score, key_tonic_semitone: int = 0,
             else:
                 _flat_all = list(measure_src.flatten().notesAndRests)
 
+        triplets = _triplet_members(_flat_all, measure_length)
         for element in _flat_all:
             offset = _canonical_offset(_offset_seen, float(element.offset))
             if offset >= measure_length - tol:
@@ -502,7 +543,8 @@ def extract_jianpu_measures(score, key_tonic_semitone: int = 0,
             _tie = getattr(element, 'tie', None)
             if _tie is not None and _tie.type in ('stop', 'continue'):
                 available = max(measure_length - offset, 0.125)
-                cont_dur = normalize_jianpu_duration(
+                written, ends = triplets.get(id(element), (0.0, False))
+                cont_dur = written or normalize_jianpu_duration(
                     min(float(element.duration.quarterLength or 1.0), available)
                 )
                 cont = JianpuNote(
@@ -514,6 +556,8 @@ def extract_jianpu_measures(score, key_tonic_semitone: int = 0,
                     duration_dots=infer_duration_dots(cont_dur),
                     midi=None,
                     is_rest=False,
+                    tuplet=3 if written else 0,
+                    tuplet_end=ends,
                 )
                 existing = by_offset.get(offset)
                 if existing is None:
@@ -522,7 +566,12 @@ def extract_jianpu_measures(score, key_tonic_semitone: int = 0,
                     existing.append(cont)
                 continue
             available = max(measure_length - offset, 0.125)
-            candidate = clone_monophonic_element(element, min(float(element.duration.quarterLength or 0.25), available))
+            if id(element) in triplets:
+                written, ends = triplets[id(element)]
+                candidate = note_to_jianpu(clone_monophonic_element(element, written), key_tonic_semitone)
+                candidate.tuplet, candidate.tuplet_end = 3, ends
+            else:
+                candidate = clone_monophonic_element(element, min(float(element.duration.quarterLength or 0.25), available))
             existing = by_offset.get(offset)
             if existing is None:
                 by_offset[offset] = [candidate]
@@ -556,7 +605,7 @@ def extract_jianpu_measures(score, key_tonic_semitone: int = 0,
             for element in by_offset[offset]:
                 if isinstance(element, JianpuNote):
                     measure_notes.append(element)
-                    element_end = max(element_end, offset + element.duration)
+                    element_end = max(element_end, offset + float(element.quarters))
                 else:
                     jn = note_to_jianpu(element, key_tonic_semitone)
                     measure_notes.append(jn)

@@ -376,6 +376,13 @@ WEBUI_STRINGS: dict[str, dict[str, str]] = {
     "w.ed.pal_hairpins": {"zh": "渐强渐弱", "en": "Hairpins"},
     "w.ed.hairpin_cresc": {"zh": "渐强：选中一段时从头到尾，选中一个音符时从它开始", "en": "Crescendo: over the selection, or starting on a single note"},
     "w.ed.hairpin_dim": {"zh": "渐弱：选中一段时从头到尾，选中一个音符时从它开始", "en": "Decrescendo: over the selection, or starting on a single note"},
+    "w.ed.pal_tuplets": {"zh": "连音", "en": "Tuplets"},
+    "w.ed.triplet": {"zh": "三连音：选中几个音时括起来，选中一个音时把它分成三份（其余两份是休止，可用录入模式填）",
+                     "en": "Triplet: brackets the selected notes, or splits a single note into three (itself and two rests to type over)"},
+    "w.ed.triplet_refused": {"zh": "选中的音拼不成三连音：要在同一小节里、合起来是三个相同时值，或只选一个不带附点的音",
+                             "en": "These notes do not make a triplet: select notes of one measure worth three equal values, or a single undotted note"},
+    "w.ed.paste_in_tuplet": {"zh": "不能粘贴到连音中间", "en": "Cannot paste into the middle of a tuplet"},
+    "w.ed.st.tuplet": {"zh": "{n} 连音", "en": "tuplet of {n}"},
     "w.ed.pal_repeats": {"zh": "反复", "en": "Repeats"},
     "w.ed.repeat_pair": {"zh": "反复选中的小节", "en": "Repeat the selected measures"},
     "w.ed.repeat_start": {"zh": "反复从选中的第一个小节开始", "en": "The repeat starts at the first selected measure"},
@@ -559,6 +566,14 @@ WEBUI_STRINGS: dict[str, dict[str, str]] = {
     "w.ed.lint.export_blocked_repeat": {
         "zh": "有反复记号没有配对，jianpu-ly 无法导出这份谱——请先补上或删掉它",
         "en": "A repeat mark is unpaired, so jianpu-ly cannot export this score — complete or remove it first"},
+    "w.ed.lint.tuplet_unpaired_at": {
+        "zh": "第 {line} 行：连音记号 “{token}” 没有配对（3[ 要有 ] 收尾，连音里不能再套连音），无法导出",
+        "en": "Line {line}: the tuplet mark “{token}” is unpaired (3[ needs a closing ], and tuplets cannot be nested); the score cannot be exported"},
+    "w.ed.lint.tuplet_unpaired_n": {"zh": "{n} 个连音记号没有配对，无法导出",
+                                    "en": "{n} tuplet marks are unpaired; the score cannot be exported"},
+    "w.ed.lint.export_blocked_tuplet": {
+        "zh": "有连音记号没有配对，无法导出这份谱——请先补上或删掉它",
+        "en": "A tuplet mark is unpaired, so this score cannot be exported — complete or remove it first"},
 }
 
 

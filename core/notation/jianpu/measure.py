@@ -1,4 +1,5 @@
 # core/notation/jianpu/measure.py — Measure-level operations for Jianpu conversion.
+from fractions import Fraction
 from typing import Optional
 
 from music21 import chord as m21chord, note as m21note
@@ -91,10 +92,10 @@ def pad_measure_to_bar(notes: list[JianpuNote], bar_units: int) -> list[JianpuNo
         return list(notes)
 
     rest_proto = JianpuNote('0', '', 0, 0, 1.0, 0, None, True)
-    total = 0
+    total: float | Fraction = 0
     result: list[JianpuNote] = []
 
-    def _fill_rest(remaining: int) -> None:
+    def _fill_rest(remaining: float | Fraction) -> None:
         """Append rest chunk(s) to result until *remaining* units are consumed."""
         while remaining >= 2:
             for u, dur in _ALLOWED_UNITS_DESC:
@@ -106,7 +107,8 @@ def pad_measure_to_bar(notes: list[JianpuNote], bar_units: int) -> list[JianpuNo
                 break  # no chunk fits (remaining < 2 units)
 
     for note in notes:
-        u = _DURATION_TO_UNITS.get(note.duration) or max(2, round(note.duration * 16))
+        u = note.quarters * 16 if note.tuplet else (
+            _DURATION_TO_UNITS.get(note.duration) or max(2, round(note.duration * 16)))
         if total >= bar_units:
             break
         if total + u > bar_units:
@@ -138,6 +140,11 @@ def repair_jianpu_measure(measure_notes: list[JianpuNote], measure_length: float
         remaining = measure_length - current_total
         if remaining <= tol:
             break
+
+        if note.tuplet:      # extract.py 只在小节里没有要取整的连音时才标，这里不会溢出
+            repaired.append(note)
+            current_total += note.quarters
+            continue
 
         note_duration = max(float(note.duration), 0.125)
         if note_duration <= remaining + tol:

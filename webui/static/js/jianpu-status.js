@@ -8,6 +8,7 @@
 //   pickup   the score opens with one: it is bar 0, as LilyPond counts
 //   offsets  how far into its bar a measure begins, in quarters, where that is not 0
 import { parseTimeSig } from './jianpu-edit.js';
+import { quarters } from './jianpu-tuplets.js';
 
 /** The printed number of the bar a 0-based measure belongs to. */
 export function barNumber(measure, { joined = [], pickup = false } = {}) {
@@ -25,28 +26,28 @@ export function measureOfBar(n, count, bars) {
 export function positionOf(section, ref, bars = {}) {
   const { den } = parseTimeSig(section.time_sig);
   const before = (section.measures[ref.measure] || []).slice(0, ref.index);
-  const at = before.reduce((sum, n) => sum + (n.duration || 0), (bars.offsets || {})[ref.measure] || 0);
+  const at = before.reduce((sum, n) => sum + quarters(n), (bars.offsets || {})[ref.measure] || 0);
   return { bar: barNumber(ref.measure, bars), beat: Math.round(at * (den || 4) / 4 * 1000) / 1000 + 1 };
 }
 
 /** How long a note sounds, in quarters: itself and the dashes that carry it on, over barlines too. */
 export function soundingLength(section, ref) {
   let { measure, index } = ref;
-  let total = section.measures[measure][index].duration || 0;
+  let total = quarters(section.measures[measure][index]);
   for (;;) {
     index += 1;
     while (measure < section.measures.length && index >= section.measures[measure].length) { measure += 1; index = 0; }
     const next = (section.measures[measure] || [])[index];
     if (!next || next.symbol !== '-') return total;
-    total += next.duration || 0;
+    total += quarters(next);
   }
 }
 
 const NAMED = [4, 2, 1, 0.5, 0.25, 0.125];
 
 /** A length in quarters as a note value: { name: 4 | 2 | … | 0.125, dotted }, or null when no single note is that long. */
-export function noteValue(quarters) {
-  const near = (x) => Math.abs(quarters - x) < 1e-4;
+export function noteValue(length) {
+  const near = (x) => Math.abs(length - x) < 1e-4;
   for (const name of NAMED) {
     if (near(name)) return { name, dotted: false };
     if (near(name * 1.5)) return { name, dotted: true };

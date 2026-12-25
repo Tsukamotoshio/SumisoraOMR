@@ -14,6 +14,8 @@
 // without dragging along editor-specific rendering concerns.
 'use strict';
 
+import { tupletFit } from './jianpu-tuplets.js';
+
 // 64th-note units per duration prefix, undotted — docs §1.5/Appendix A.
 const PREFIX_UNITS = { '': 16, q: 8, s: 4, d: 2 };
 
@@ -66,14 +68,19 @@ const UNPRODUCED_WORD_RE = [
 // 反复：`R{` 反复两遍、`R3{` 反复 3 遍，`A{ 一房 | 二房 }` 是跳跃房。与 parser.py 的
 // _REPEAT_OPEN_RE 一致。括号里就是普通小节，照常逐词检查（阶段 6.2b-2）。
 const REPEAT_OPEN_RE = /^R([1-9][0-9]*)?\{$/;
-// 需要“开括号词…闭括号词”整段透传的 🟡 语法（前/后倚音、连音组）。
+// 连音 `3[ q1 q1 q1 ]`（7.1），与 parser.py 的 _TUPLET_OPEN_RE 一致
+const TUPLET_OPEN_RE = /^([2-9]|[1-9][0-9]+)\[$/;
+// 需要“开括号词…闭括号词”整段透传的 🟡 语法（前/后倚音）。
 const BRACKET_ANY_RE = /[[{]/;                      // 词内含 [ 或 {
 const BRACKET_CLOSE_RE = /[\]}]/;                   // 词内含 ] 或 }（自闭合词，如 g[#45]）
-const BRACKET_OPEN_SUFFIX_RE = /[[{]$/;             // 词尾是 [ 或 { （如 R4{、3[、g[）
+const BRACKET_OPEN_SUFFIX_RE = /[[{]$/;             // 词尾是 [ 或 { （如 g[）
 const BRACKET_CLOSE_SUFFIX_RE = /[\]}]$/;           // 词尾是 ] 或 }（如 ]g、}）
 
 // ⚪ docs §3 — 明确排除，必须报错（不得静默透传）。
 const EXCLUDED_WORD_RE = [/^LP:$/, /^:LP$/, /^chords=.*$/, /^frets=.*$/, /^ChordsRoman$/];
+
+// 三个三分之一拍要正好加成整拍，否则浮点误差会被当成欠拍或越线。
+const snap = (units) => (Math.abs(units - Math.round(units)) < 1e-6 ? Math.round(units) : units);
 
 function isHeaderLine(word) {
   return HEADER_LINE_RE.test(word) || TIMESIG_RE.test(word);
@@ -164,12 +171,13 @@ function lintJianpuText(text) {
   let measureStartWord = null;
   let bracketDepth = 0;
   let bracketStartWord = null;
+  let tuplet = null;                // 正写着的连音 { word, scale }
   // jianpu-ly 怎么数小节（L1）：它按拍号累加时值，**不看文本里的 `|`**（`|` 只原样交给
   // LilyPond 当小节检查，位置不对 LilyPond 也只是警告）。累加时某个音越过了它数出的小节线，
   // jianpu-ly 直接报 "barcheck fail: note crosses barline" 并退出——整个文件导不出 PDF。
   // 超拍/欠拍但恰好没有音越线的小节它照样放行（PDF 的小节线会落在它数出的位置）。
   // 弱起：从「整小节长 − 弱起长」开始数（jianpu-ly 的 setAnac）。null = 数不清了
-  // （遇到连音这类括号段——它们在这里被整段跳过），这一分段余下的不再判断，免得误报。
+  // （遇到倚音这类括号段——它们在这里被整段跳过），这一分段余下的不再判断，免得误报。
   let barPos = 0;
   // 反复括号（6.2b-2），照 jianpu-ly 的 repeatStack：barPos 是开括号时的小节内位置，extra 是
   // 括号里的内容除第一遍外还要再走几遍（`R{` 不计，`R3{` 是 2）。
@@ -230,6 +238,7 @@ function lintJianpuText(text) {
   // 一个分段（或全文）结束：还在等音符的记号已经没有音符可挂——这是真的会丢的
   // 情况（实测渲染与不写它相同，LilyPond 还报程序错误）；没收尾的渐强也到此为止。
   function endOfPart() {
+    endTuplet();
     for (const w of waitingMarks) {
       pushAt(w, 'warning', 'mark-no-note', 'w.ed.lint.mark_no_note_at', { token: w.text });
     }
@@ -241,11 +250,13 @@ function lintJianpuText(text) {
     }
   }
 
+  const beats = (units) => String(Math.round(units / 16 * 1000) / 1000);
+
   // atBrace：这一小节是被反复括号截断的，不是被 `|` 结束的。反复可以在小节中间开始或结束
   // （`R{ 1 1 1 } A{ 2 | 3 }`：两个房子各自把同一小节补满），所以括号后接着数剩下的拍数，
   // 被括号截断又欠拍的一段先不报，记在 shortAtBrace 里：后面接着有音时，下一段的拍数会
   // 对不上；不会再补的地方（`|`、换拍号、房子唱完跳回去、分段结束）由 reportShort 按位置判断。
-  // 位置数不清的（前面有连音等）那一段不知道该有几拍，不查。
+  // 位置数不清的（前面有倚音括号段等）那一段不知道该有几拍，不查。
   function flushMeasure(endWord, atBrace = false) {
     const unknownStart = atBlockEdge && blockPos === null;
     const startPos = atBlockEdge && blockPos !== null ? blockPos : 0;
@@ -264,7 +275,7 @@ function lintJianpuText(text) {
           line: measureStartWord.line,
           col: measureStartWord.col,
           messageKey: 'w.ed.lint.measure_mismatch',
-          params: { got: (measureUnits / 16).toString(), expected: (expected / 16).toString() },
+          params: { got: beats(measureUnits), expected: beats(expected) },
         };
         if (atBrace && measureUnits < expected) shortAtBrace = diagnostic;
         else diagnostics.push(diagnostic);
@@ -278,6 +289,13 @@ function lintJianpuText(text) {
 
   function repeatError(w) {
     pushAt(w, 'error', 'repeat-unpaired', 'w.ed.lint.repeat_unpaired_at', { token: w.text });
+  }
+
+  // 连音没有收尾就到了分段结尾、表头，或又开了一个：jianpu-ly 或 LilyPond 会失败。
+  // 跨过 `|` 不算：两者都照常收（parser.py 不收，因为模型按小节存）。
+  function endTuplet() {
+    if (tuplet) pushAt(tuplet.word, 'error', 'tuplet-unpaired', 'w.ed.lint.tuplet_unpaired_at', { token: tuplet.word.text });
+    tuplet = null;
   }
 
   // 音乐从这里跳回（或结束）时小节内位置应当是 target；不是，就是刚才那一段欠了拍。
@@ -425,6 +443,17 @@ function lintJianpuText(text) {
       });
       continue;
     }
+    const tupletM = TUPLET_OPEN_RE.exec(word);
+    if (tupletM) {
+      endTuplet();
+      tuplet = { word: w, scale: tupletFit(Number(tupletM[1])) / Number(tupletM[1]) };
+      continue;
+    }
+    if (word === ']') {
+      if (!tuplet) pushAt(w, 'error', 'tuplet-unpaired', 'w.ed.lint.tuplet_unpaired_at', { token: word });
+      tuplet = null;
+      continue;
+    }
     if (BRACKET_OPEN_SUFFIX_RE.test(word)) {
       bracketDepth = 1;
       bracketStartWord = w;
@@ -451,15 +480,16 @@ function lintJianpuText(text) {
       const prefix = (noteM || dashM)[1];
       const dotted = (noteM ? noteM[5] : dashM[3]) === '.';
       const base = PREFIX_UNITS[prefix] ?? 16;
-      const units = dotted ? base * 1.5 : base;
-      measureUnits += units;
+      const units = (dotted ? base * 1.5 : base) * (tuplet ? tuplet.scale : 1);
+      measureUnits = snap(measureUnits + units);
       if (barPos !== null) {
-        if (barPos + units > timesigUnits) {
+        const end = snap(barPos + units);
+        if (end > timesigUnits) {
           pushAt(w, 'error', 'crosses-barline', 'w.ed.lint.crosses_barline_at', { token: word });
         }
         // 报过之后仍按 jianpu-ly 的网格接着数（它自己会在第一处就停下），
         // 好把后面每一处越线也指出来。
-        barPos = (barPos + units) % timesigUnits;
+        barPos = end % timesigUnits;
       }
       measureHasNote = true;
       noteCount += 1;

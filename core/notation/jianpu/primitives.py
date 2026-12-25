@@ -554,6 +554,21 @@ def jianpu_note_token(note: JianpuNote) -> str:
     return ' '.join([head, *marks] + ([tail] if tail else []))
 
 
+def measure_tokens(measure: 'list[JianpuNote]') -> str:
+    """The notes of one measure as jianpu-ly text, its tuplets in ``3[ ... ]``."""
+    words: list[str] = []
+    open_number = 0
+    for i, note in enumerate(measure):
+        if note.tuplet and not open_number:
+            words.append(f'{note.tuplet}[')
+        words.append(jianpu_note_token(note))
+        following = measure[i + 1].tuplet if i + 1 < len(measure) else 0
+        open_number = 0 if note.tuplet_end or following != note.tuplet else note.tuplet
+        if note.tuplet and not open_number:
+            words.append(']')
+    return ' '.join(words)
+
+
 def jianpu_token_shape(note: JianpuNote) -> tuple[int, int, int]:
     """How a note is written: (underlines, augmentation dots, trailing dashes).
 

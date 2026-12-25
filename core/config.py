@@ -2,6 +2,7 @@
 import logging
 from dataclasses import dataclass, field
 from enum import Enum
+from fractions import Fraction
 from typing import Optional
 
 # Jianpu note name map (Western pitch → numbered notation digit)
@@ -120,6 +121,14 @@ class ConversionSummary:
     failed_files: list[str] = field(default_factory=list)
 
 
+def tuplet_fit(number: int) -> int:
+    """How many notes' time a tuplet of *number* notes takes, by jianpu-ly's rule for ``N[``: 3 -> 2, 5 to 7 -> 4."""
+    power = 2
+    while power < number:
+        power *= 2
+    return number * 3 // 2 if power == number else power // 2
+
+
 @dataclass
 class JianpuNote:
     """A single jianpu note or rest: pitch, accidental, octave dots, duration, MIDI pitch."""
@@ -150,6 +159,17 @@ class JianpuNote:
     # written is what keeps an unfinished one (normal while typing) representable.
     hairpin_start: str = ''
     hairpin_end: bool = False
+    # Tuplets (stage 7.1): every note of one carries its number (3 for a
+    # triplet), the last one ``tuplet_end``. ``duration`` stays as written --
+    # an eighth of a triplet is 0.5 -- and ``quarters`` is how long it sounds.
+    tuplet: int = 0
+    tuplet_end: bool = False
+
+    @property
+    def quarters(self) -> Fraction:
+        """How long the note sounds. Exact, so that three thirds make a beat however many are added up."""
+        length = Fraction(self.duration)
+        return length * tuplet_fit(self.tuplet) / self.tuplet if self.tuplet else length
 
 
 @dataclass

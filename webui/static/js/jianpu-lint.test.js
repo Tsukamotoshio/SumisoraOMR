@@ -297,8 +297,8 @@ test('a stray end with nothing running is fine', () => {
   assert.deepEqual(codesOf(markDiags('4/4\n\n1 2 3 4 \\! |\n')), []);
 });
 
-test('treats a bracketed grace-note/tuplet/repeat region as one opaque info span, not per-word errors', () => {
-  const { diagnostics } = lintJianpuText("4/4\n\n1 g[#45] 1 |\n3[ q1 q1 q1 ] |\nR4{ 1 2 } |\n");
+test('treats bracketed grace notes as one opaque info span, not per-word errors', () => {
+  const { diagnostics } = lintJianpuText("4/4\n\n1 g[#45] 1 1 1 |\n");
   assert.deepEqual(errorsOf(diagnostics), []);
 });
 
@@ -375,9 +375,8 @@ test('crosses-barline: NextPart starts counting again', () => {
   assert.deepEqual(crossings('4/4\n1 2 3 | NextPart\n4/4\n1 2 3 4 |'), []);
 });
 
-test('crosses-barline: after a bracket span the count is unknown, so nothing is flagged', () => {
-  // The linter skips what is inside a tuplet; it cannot know where jianpu-ly's bars fall after it.
-  assert.deepEqual(crossings('4/4\n3[ q1 q2 q3 ] 1 2 4. q5 6 7 |'), []);
+test('crosses-barline: after a bracket span it cannot read the count is unknown, so nothing is flagged', () => {
+  assert.deepEqual(crossings('4/4\ng[ #45 ] 1 2 3 4. q5 6 7 |'), []);
 });
 
 // Repeats (6.2b-2). Which of these export was settled by running scripts/jianpu-ly.py on each.
@@ -415,13 +414,31 @@ test('repeats: a bar left short where nothing follows to show it', () => {
 test('repeats: a short bar before a barline or a time change is reported, and the next bar judged afresh', () => {
   assert.deepEqual(problems('R{ 1 1 1 1 | 2 2 2 } | 3 3 3 3 |')[0], 'measure-mismatch 3/4');
   assert.deepEqual(problems('R{ 1 1 1 1 | 2 2 2 }\n3/4\n1 1 1 |'), ['measure-mismatch 3/4']);
-  assert.deepEqual(problems('R{ 3[ q1 q1 q1 ] 1 1 1 }\n3/4\n1 1 |').at(-1), 'measure-mismatch 2/3');
   assert.deepEqual(problems('R{ 1 1 1 1 } | 2 2 2 2 |'), []);
 });
 
-test('repeats: after a tuplet the position is unknown, so a bar cut by a bracket is not judged', () => {
-  const after = problems('3[ q1 q1 q1 ] 1 1 1 | 1 1 R{ 1 1 | 2 2 2 2 } 3 3 3 3 |');
-  assert.ok(!after.includes('measure-mismatch 2/4'), after.join());
+// Tuplets (7.1).
+test('tuplets: counted as long as they sound', () => {
+  for (const body of [
+    '3[ q1 q1 q1 ] 1 1 1 | 1 1 R{ 1 1 | 2 2 2 2 } 3 3 3 3 |',
+    '5[ s1 s2 s3 s4 s5 ] 1 2 3 | 6[ s1 s2 s3 s4 s5 s6 ] 1 7[ s1 s2 s3 s4 s5 s6 s7 ] 3 |',
+    '3[ q1 q2 q3 ] 3[ q1 q2 q3 ] 3[ q1 q2 q3 ] 3[ q1 q2 q3 ] | 3[ q0 1 \\f ] 3[ 1 2 3 ] 4 |',
+  ]) assert.deepEqual(problems(body), [], body);
+  assert.deepEqual(problems('3[ q1 q2 ] 3 4 5 |'), ['measure-mismatch 3.667/4']);
+  assert.deepEqual(problems('3[ q1 q2 q3 ] 1 2 4. q5 6 7 |')[0], 'crosses-barline 4.');
+});
+
+test('tuplets: one left open, nested or closed twice is an error', () => {
+  const unpaired = (body) => problems(body).filter((p) => p.startsWith('tuplet'));
+  assert.deepEqual(unpaired('3[ q1 q2 q3 4 5 6 |'), ['tuplet-unpaired 3[']);
+  assert.deepEqual(unpaired('3[ q1 3[ s1 s2 s3 ] q3 ] 3 4 5 |'), ['tuplet-unpaired 3[', 'tuplet-unpaired ]']);
+  assert.deepEqual(unpaired('1 2 3 4 ] |'), ['tuplet-unpaired ]']);
+  assert.deepEqual(unpaired('3[ q1 q2 q3\nNextPart\n4/4\n1 2 3 4 |'), ['tuplet-unpaired 3[']);
+  // jianpu-ly and LilyPond take one that runs over a barline; only the graphical editor does not
+  assert.deepEqual(unpaired('1 2 3 3[ q1 q2 | q3 ] 4 5 6 |'), []);
+});
+
+test('repeats: a stray closing brace is an error', () => {
   assert.deepEqual(problems('1 1 1 } 1 |'), ['repeat-unpaired }']);
 });
 

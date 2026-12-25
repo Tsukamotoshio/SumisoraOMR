@@ -8,6 +8,7 @@ import { $, api, t, toast, showPage } from './core.js';
 import { PdfView } from './pdfview.js';
 import { lintJianpuText, isHeaderLine } from './jianpu-lint.js';
 import { jianpuPlayer, activeNotesAt } from './jianpu-play.js';
+import { deleteCommands, tupletFit } from './jianpu-tuplets.js';
 import { barNumber, measureOfBar, noteValue, positionOf, soundingLength } from './jianpu-status.js';
 import { lyricCommands, printableLyric, splitLyrics, typedLyric } from './lyric-entry.js';
 import { PALETTE } from './palette.js';
@@ -18,7 +19,7 @@ import {
 } from './scorepage.js';
 import { refEquals, getNote, allRefs,
   EditHistory, KEY_TONICS, barQuarterLength, blankMeasureNotes, extractFragment,
-  TIME_SIG_DENOMINATORS, formatKeyHeader, formatTimeSig, insertConsumingCommands,
+  TIME_SIG_DENOMINATORS, formatKeyHeader, formatTimeSig, enterNoteCommands,
   noteRef, orderBatch, parseKeyHeader, parseTimeSig, pasteMeasuresCommands,
   heldNoteIndex, pasteNotesCommands, selectionSpan, steppedDuration,
 } from './jianpu-edit.js';
@@ -130,6 +131,10 @@ const ERROR_TOASTS = {
   'repeat-unpaired': {
     one: 'w.ed.lint.repeat_unpaired_at', many: 'w.ed.lint.repeat_unpaired_n',
     blocked: 'w.ed.lint.export_blocked_repeat',
+  },
+  'tuplet-unpaired': {
+    one: 'w.ed.lint.tuplet_unpaired_at', many: 'w.ed.lint.tuplet_unpaired_n',
+    blocked: 'w.ed.lint.export_blocked_tuplet',
   },
   generic: { one: 'w.ed.lint.error_at', many: 'w.ed.lint.errors_toast', blocked: 'w.ed.lint.export_blocked' },
 };
@@ -927,7 +932,9 @@ function edSay(text) {
 const edPlaceText = ({ bar, beat }) => (bar > 0 ? t('w.ed.st.place', { bar, beat }) : t('w.ed.st.pickup', { beat }));
 
 /** The name of a length ("dotted quarter"), or its number of beats when no single note is that long. */
-function edLengthText(quarters) {
+function edLengthText(quarters, tuplet = 0) {
+  const written = tuplet && noteValue(quarters * tuplet / tupletFit(tuplet));
+  if (written) return `${edLengthText(quarters * tuplet / tupletFit(tuplet))} · ${t('w.ed.st.tuplet', { n: tuplet })}`;
   const value = noteValue(quarters);
   if (!value) return t('w.ed.st.quarters', { n: Math.round(quarters * 1000) / 1000 });
   const name = t(`w.ed.st.value_${String(value.name).replace('.', '_')}`);
@@ -958,7 +965,7 @@ function edStatusText() {
   }
   const note = edModelNote(last);
   if (!note) return '';
-  return [...said, edPitchText(note), edLengthText(soundingLength(section, last)), note.dynamic].filter(Boolean).join(' · ');
+  return [...said, edPitchText(note), edLengthText(soundingLength(section, last), note.tuplet), note.dynamic].filter(Boolean).join(' · ');
 }
 
 export function edSyncStatus() {
@@ -1586,18 +1593,17 @@ function edNoteCommand(action, ref, key) {
     case 'rest': return { type: 'set_rest', ref };
     case 'octave-up': return { type: 'set_octave', ref, delta: 1 };
     case 'octave-down': return { type: 'set_octave', ref, delta: -1 };
-    case 'dot': return { type: 'toggle_dot', ref };
+    case 'dot': return edModelNote(ref).tuplet ? null : { type: 'toggle_dot', ref };   // 连音里的时值不改
     case 'sharp': return { type: 'set_accidental', ref, accidental: '#' };
     case 'flat': return { type: 'set_accidental', ref, accidental: 'b' };
     case 'natural': return { type: 'set_accidental', ref, accidental: '' };
-    case 'delete-note': return { type: 'delete_note', ref };
     case 'longer':
     case 'shorter': {
       // 时值靠模型里的当前值算下一档，而不是靠渲染投影里的 length——投影已经把
       // 延音横线折进前一个音符，读它会算错。批量时每个音符各算各的，所以这里必须
       // 按 ref 取，不能沿用焦点音符。
       const model = edModelNote(ref);
-      const next = model && steppedDuration(model, action === 'longer' ? 1 : -1);
+      const next = model && !model.tuplet && steppedDuration(model, action === 'longer' ? 1 : -1);
       return next ? { type: 'set_duration', ref, ...next } : null;
     }
     default: return null;
@@ -1607,7 +1613,7 @@ function edNoteCommand(action, ref, key) {
 /** Runs an editing action on **the whole selection** (阶段5.6a); false when there is nothing for it to do. */
 function edEditSelection(action, key) {
   const refs = edSelectedRefs();
-  const cmds = refs.map((ref) => edNoteCommand(action, ref, key));
+  const cmds = action === 'delete-note' ? deleteCommands(edDoc, refs) : refs.map((ref) => edNoteCommand(action, ref, key));
   if (!cmds.some(Boolean)) return false;
   return edRunSelectionCommands(cmds, refs);
 }
@@ -1854,7 +1860,7 @@ async function edInsertAtCursor(symbol) {
   if (!edDoc || !edHistory || !edCursor) return;
   if (!await edConfirmFirstEdit()) return;
   const at = noteRef(edCursor.section, edCursor.measure, edCursor.index);
-  const cmds = insertConsumingCommands(edDoc, at, edNoteToInsert(symbol));
+  const cmds = enterNoteCommands(edDoc, at, edNoteToInsert(symbol));
   if (!cmds || !edHistory.doGroup(cmds)) return;
   edCursor = { section: at.section, measure: at.measure, index: at.index + 1 };
   edNormalizeCursor();
@@ -2268,7 +2274,9 @@ async function edApplyPaletteItem(item) {
   const where = edWhere(picked.map((p) => p.ref));
   const part = edDoc.sections[section].measures.flatMap((m, measure) => m.map((note, index) => ({ ref: noteRef(section, measure, index), note })));
   const on = item.isOn(focus, picked[0].note, picked[picked.length - 1].note, where);
-  await edRunSelectionCommands(item.commands(picked, on, part, where), picked.map((p) => p.ref));
+  const cmds = item.commands(picked, on, part, where);
+  if (!cmds.length && item.refused) toast(t(item.refused));
+  await edRunSelectionCommands(cmds, picked.map((p) => p.ref));
 }
 
 /** D：把键盘焦点交给调色板（没开就先打开），落在已经亮着的记号上，否则第一个。 */
@@ -2431,6 +2439,7 @@ async function edPasteClipboard(where = null) {
     : edFocusedRef());
   if (!target) { toast(t('w.ed.paste_no_target')); return; }
   const cmds = pasteNotesCommands(edDoc, target, edClipboard.notes);
+  if (!cmds) toast(t('w.ed.paste_in_tuplet'));
   if (!cmds || !edHistory.doGroup(cmds)) return;
   if (edInputMode) {
     edCursor = { section: target.section, measure: target.measure, index: target.index + edClipboard.notes.length };

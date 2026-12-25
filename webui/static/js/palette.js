@@ -9,7 +9,9 @@
 // the same pairs for every note of the part, for marks that reach past the selection).
 // Both are also given where the selection is, { doc, span }, for marks that belong to
 // measures: `span` is { first, last }, counted from the start of the part. An entry `of` 'measures' is one.
+// `refused` (an i18n key) is what to say when a selection gives no commands.
 import { DYNAMIC_MARKS } from './jianpu-lint.js';
+import { plainCommands, tripletCommands } from './jianpu-tuplets.js';
 import { hasEnding, hasRepeat, withEnding, withRepeat } from './jianpu-repeats.js';
 
 /**
@@ -78,6 +80,13 @@ const ending = (number) => ({
   commands: (_, on, __, { doc, span }) => [{ type: 'set_repeats', value: withEnding(doc, span, number, !on) }],
 });
 
+const triplet = {
+  id: 'triplet', face: '3', title: 'w.ed.triplet', refused: 'w.ed.triplet_refused',
+  isOn: (note) => note.tuplet > 0,
+  commands: (picked, on, _, { doc }) => (on ? plainCommands(doc, picked.map((p) => p.ref))
+    : tripletCommands(doc, picked[0].ref, picked[picked.length - 1].ref)),
+};
+
 export const PALETTE = [
   {
     id: 'dynamics',
@@ -102,6 +111,7 @@ export const PALETTE = [
       },
     ],
   },
+  { id: 'tuplets', title: 'w.ed.pal_tuplets', items: [triplet] },
   {
     id: 'repeats',
     title: 'w.ed.pal_repeats',

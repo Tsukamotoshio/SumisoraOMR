@@ -137,6 +137,8 @@ def _note_from_raw(raw: Any) -> JianpuNote:
                        if raw.get('hairpin_start') in HAIRPIN_STARTS else ''),
         # `is True`, not truthiness: a string "false" must not become a \!.
         hairpin_end=raw.get('hairpin_end') is True,
+        tuplet=max(0, _as_int(raw.get('tuplet'))),
+        tuplet_end=raw.get('tuplet_end') is True,
     )
 
 
