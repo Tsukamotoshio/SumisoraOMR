@@ -558,9 +558,9 @@ button { font-family: inherit; cursor: default; }
 .ed-gutter .cur { color: var(--accent); font-weight: 700; }
 
 /* 简谱语法高亮 + 实时校验（阶段1）：.ed-highlight 与 .ed-text 严格同字体/同内边距、
-   绝对定位重叠；真正可见的彩色文字来自 .ed-highlight 的 span（见 editor.js），
+   绝对定位重叠；真正可见的彩色文字来自 .ed-highlight 的 span（见 editor-text.js），
    .ed-text 本身文字透明——只负责光标/选区/键盘输入这些原生 textarea 行为。
-   两者滚动位置由 editor.js 在 textarea 的 scroll/input 事件里同步。 */
+   两者滚动位置由 editor-text.js 在 textarea 的 scroll/input 事件里同步。 */
 .ed-text-wrap { position: relative; flex: 1; min-width: 0; }
 .ed-highlight, .ed-text {
   position: absolute; inset: 0; margin: 0; border: 0;

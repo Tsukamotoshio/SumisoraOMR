@@ -24,7 +24,7 @@ def test_every_string_the_editor_asks_for_exists():
     from webui.i18n import merged_catalog
 
     catalog = merged_catalog()
-    src = (JS.parent / 'editor.js').read_text(encoding='utf-8')
+    src = ''.join(p.read_text(encoding='utf-8') for p in JS.parent.glob('editor*.js'))
     asked = set(re.findall(r"'(w\.ed\.[\w.]*\w)'", src)) | {f'w.ed.st.value_{v}' for v in ('4', '2', '1', '0_5', '0_25', '0_125')}
     asked |= {f'w.ed.st.{way}_{n}' for way in ('up', 'down') for n in (1, 2, 3)}
     assert len(asked) > 60

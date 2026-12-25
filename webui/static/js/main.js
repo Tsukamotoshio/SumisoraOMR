@@ -20,7 +20,7 @@ import './convert.js';
 // 已改为运行时注册）。core.js 不再 import 本文件后，它就没有任何导入者了——
 // 必须在此显式引入，否则其顶层的按钮事件监听（audio-notedigger 等）永远不会注册。
 import './notedigger.js';
-import { edSyncStatus } from './editor.js';
+import { edSyncStatus } from './editor-status.js';
 
 // ═══ 主题 ════════════════════════════════════════════════════════════════════
 (function initTheme() {

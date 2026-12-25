@@ -1,5 +1,5 @@
 # tests/test_jianpu_lint_toasts.py — the editor's error toasts and export block
-# (webui/static/js/editor.js ERROR_TOASTS) against the i18n catalog and the
+# (webui/static/js/editor-text.js ERROR_TOASTS) against the i18n catalog and the
 # error codes webui/static/js/jianpu-lint.js actually produces (stage L1).
 import pathlib
 import re
@@ -10,9 +10,9 @@ _JS = pathlib.Path(__file__).resolve().parent.parent / 'webui' / 'static' / 'js'
 
 
 def _error_toasts():
-    src = (_JS / 'editor.js').read_text(encoding='utf-8')
+    src = (_JS / 'editor-text.js').read_text(encoding='utf-8')
     block = re.search(r'const ERROR_TOASTS = \{(.*?)\n\};', src, re.S)
-    assert block, 'ERROR_TOASTS not found in editor.js -- renamed? update this test'
+    assert block, 'ERROR_TOASTS not found in editor-text.js -- renamed? update this test'
     entries = {}
     for m in re.finditer(r"(?:'([a-z-]+)'|(generic)):\s*\{(.*?)\}", block.group(1), re.S):
         entries[m.group(1) or m.group(2)] = dict(re.findall(r"(one|many|blocked): '([^']+)'", m.group(3)))

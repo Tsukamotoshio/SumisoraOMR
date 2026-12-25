@@ -22,9 +22,9 @@ test('no two rows answer to the same key in the same mode', () => {
 });
 
 test('the editor has an action for every row, and no action without a row', () => {
-  const src = readFileSync(new URL('./editor.js', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  const src = readFileSync(new URL('./editor-keys.js', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
   const block = /const ED_ACTIONS = \{\n([\s\S]*?)\n\};/.exec(src);
-  assert.ok(block, 'ED_ACTIONS not found in editor.js -- renamed? update this test');
+  assert.ok(block, 'ED_ACTIONS not found in editor-keys.js -- renamed? update this test');
   const actions = [...block[1].matchAll(/^ {2}'?([a-z-]+)'?:/gm)].map((m) => m[1]);
   assert.deepEqual([...actions].sort(), [...new Set(SHORTCUTS.map((s) => s.id))].sort());
 });

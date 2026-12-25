@@ -74,16 +74,16 @@ def test_every_lint_warning_toast_renders_in_both_languages():
     # missing from the catalog would show the raw key; a placeholder the
     # front-end does not fill would show "{token}". The browser harness serves
     # no strings table, so this is where the wording is actually pinned. Keys
-    # are read from editor.js so a newly registered code cannot slip past.
+    # are read from editor-text.js so a newly registered code cannot slip past.
     import pathlib
     import re
 
     from webui.i18n import merged_catalog
 
     src = (pathlib.Path(__file__).resolve().parent.parent
-           / 'webui' / 'static' / 'js' / 'editor.js').read_text(encoding='utf-8')
+           / 'webui' / 'static' / 'js' / 'editor-text.js').read_text(encoding='utf-8')
     block = re.search(r'const WARNING_TOASTS = \{(.*?)\n\};', src, re.S)
-    assert block, 'WARNING_TOASTS not found in editor.js -- renamed? update this test'
+    assert block, 'WARNING_TOASTS not found in editor-text.js -- renamed? update this test'
     pairs = re.findall(r"one: '([^']+)', many: '([^']+)'", block.group(1))
     assert len(pairs) >= 4, pairs
 
@@ -102,7 +102,7 @@ def test_every_lint_warning_toast_renders_in_both_languages():
 
 def test_the_linter_names_only_registered_warning_keys():
     # jianpu-lint.js attaches a messageKey to each mark warning; it has to be one
-    # editor.js actually knows how to show.
+    # editor-text.js actually knows how to show.
     import pathlib
     import re
 
@@ -110,8 +110,8 @@ def test_the_linter_names_only_registered_warning_keys():
     lint_src = (js / 'jianpu-lint.js').read_text(encoding='utf-8')
     lint_keys = set(re.findall(r"'(w\.ed\.lint\.(?:mark|dynamic|hairpin)_[a-z_]+)'", lint_src))
     toast_match = re.search(r'const WARNING_TOASTS = \{(.*?)\n\};',
-                            (js / 'editor.js').read_text(encoding='utf-8'), re.S)
-    assert toast_match is not None, 'editor.js no longer has a WARNING_TOASTS table'
+                            (js / 'editor-text.js').read_text(encoding='utf-8'), re.S)
+    assert toast_match is not None, 'editor-text.js no longer has a WARNING_TOASTS table'
     toast_block = toast_match.group(1)
     assert lint_keys == {
         'w.ed.lint.mark_no_note_at', 'w.ed.lint.dynamic_twice_at', 'w.ed.lint.hairpin_twice_at',
