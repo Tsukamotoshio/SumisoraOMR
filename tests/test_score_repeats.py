@@ -3,7 +3,7 @@
 # same texts.
 import pytest
 
-from core.notation.jianpu import parse_jianpu_ly_text, score_repeats
+from core.notation.jianpu import bar_offsets, parse_jianpu_ly_text, score_repeats
 
 START, END = {'start': True, 'end': False}, {'start': False, 'end': True}
 
@@ -98,3 +98,13 @@ def test_single_ending_turns_back_on_every_pass():
                                           ('5 5 5 5 | R3{ 1 2 } 3 3 | 4 4 4 4 |', [1])])
 def test_short_percent_repeat_counts_its_unwritten_passes(body, joined):
     assert score_repeats(_sections(body))[0].get('joined') == joined
+
+
+@pytest.mark.parametrize('body, time, offsets', [
+    ('1 1 1 1 | 2 2 2 2 |', '4/4', {}),
+    ('5 | 1 2 3 |', '3/4,4', {'0': 2.0}),
+    ('1 1 1 1 | R{ 1 1 1 1 | 1 1 1 } A{ 2 | 3 } 4 4 4 4 |', '4/4', {'3': 3.0, '4': 3.0}),   # both endings go on from the body
+])
+def test_measures_that_begin_inside_a_bar(body, time, offsets):
+    section, = _sections(body, time=time)
+    assert bar_offsets(section) == offsets

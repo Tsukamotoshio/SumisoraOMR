@@ -17,3 +17,15 @@ def test_the_table_and_the_catalog_name_the_same_strings():
     assert used == {k for k in WEBUI_STRINGS if k.startswith(('w.ed.key.', 'w.ed.menu.'))}
     for key in used:
         assert WEBUI_STRINGS[key]['zh'] and WEBUI_STRINGS[key]['en'], key
+
+
+def test_every_string_the_editor_asks_for_exists():
+    # t() shows a missing key as itself, and the browser harness serves no way to notice.
+    from webui.i18n import merged_catalog
+
+    catalog = merged_catalog()
+    src = (JS.parent / 'editor.js').read_text(encoding='utf-8')
+    asked = set(re.findall(r"'(w\.ed\.[\w.]*\w)'", src)) | {f'w.ed.st.value_{v}' for v in ('4', '2', '1', '0_5', '0_25', '0_125')}
+    asked |= {f'w.ed.st.{way}_{n}' for way in ('up', 'down') for n in (1, 2, 3)}
+    assert len(asked) > 60
+    assert not {k for k in asked if k not in catalog}

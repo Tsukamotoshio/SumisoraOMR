@@ -23,6 +23,7 @@ from typing import Any, Callable, Optional
 
 from core.app.backend import build_dir, editor_workspace_dir, output_dir
 from core.notation.jianpu import (
+    bar_offsets,
     JianpuParseError,
     build_jianpu_fragment_text,
     build_jianpu_ly_text_from_doc,
@@ -352,6 +353,8 @@ class EditorService:
         # system (V2g); a time signature change inside a part opens a section too.
         for render, section in zip(renders, doc.sections, strict=True):
             render['opensPart'] = section.opens_part
+            if offsets := bar_offsets(section):   # for the status bar's beat, not for the drawing
+                render['barOffsets'] = offsets
         # Repeats come from the header's meta line (what OMR recognised; the
         # preview injects the same) and from the body's own `R{ }` / `A{ }`.
         _, repeat_barlines, volta_brackets = parse_jianpu_meta_comment(self._header)

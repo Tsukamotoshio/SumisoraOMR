@@ -8,6 +8,7 @@ import { $, api, t, toast, showPage } from './core.js';
 import { PdfView } from './pdfview.js';
 import { lintJianpuText, isHeaderLine } from './jianpu-lint.js';
 import { jianpuPlayer, activeNotesAt } from './jianpu-play.js';
+import { barNumber, measureOfBar, noteValue, positionOf, soundingLength } from './jianpu-status.js';
 import { PALETTE } from './palette.js';
 import { CONTEXT_MENU, SHORTCUTS, SHORTCUT_GROUPS, matchShortcut } from './shortcuts.js';
 import {
@@ -701,7 +702,7 @@ function edMeasureSpan(section, measure) {
 let edJumpFlashTimer = 0;
 
 /**
- * 跳到第 n 小节（1 基，就是用户在界面上看到的编号）。
+ * 跳到第 n 小节（谱面上印的编号，被反复截开的小节只算一个）。
  *
  * 所有分段一起滚：它们共用同一条时间轴，只滚一个会把上下两行谱错开，比不滚还难看。
  * 没有这一小节的分段（各声部长短不一）直接跳过。返回真正落到的小节号，越界被夹住。
@@ -710,7 +711,8 @@ function edGotoMeasure(n) {
   if (!edDoc || !edDoc.sections || !edDoc.sections.length) return null;
   const count = Math.max(...edDoc.sections.map((sec) => sec.measures.length));
   if (!count) return null;
-  const measure = Math.min(count, Math.max(1, Math.floor(n || 1))) - 1;
+  const bars = edBars(0);
+  const measure = measureOfBar(Number.isFinite(n) ? Math.floor(n) : 1, count, bars);
   const container = $('ed-gr-container');
   clearTimeout(edJumpFlashTimer);
   container.querySelectorAll('.jp-jump-flash').forEach((el) => el.remove());
@@ -749,7 +751,7 @@ function edGotoMeasure(n) {
   edJumpFlashTimer = setTimeout(() => {
     container.querySelectorAll('.jp-jump-flash').forEach((el) => el.remove());
   }, 1200);
-  return measure + 1;
+  return barNumber(measure, bars);
 }
 
 $('ed-gr-goto').addEventListener('change', () => {
@@ -757,7 +759,7 @@ $('ed-gr-goto').addEventListener('change', () => {
   const landed = edGotoMeasure(parseInt(input.value, 10));
   if (landed === null) return;
   input.value = String(landed);   // 越界输入被夹住，把夹后的值写回去
-  toast(t('w.ed.goto_done', { n: landed }));
+  edSay(t('w.ed.goto_done', { n: landed }));
 });
 
 // 阶段3.6 实时更新：输入 → 防抖 → 重新解析并重绘。
@@ -832,6 +834,7 @@ async function edRenderGraphical({ quiet = false } = {}) {
     edLossy = r.lossy || null;      // 本文件写回时会丢什么（Python 侧实测得出）
     // 文本重解析后音符下标可能已不指向原来那个音符，选中态作废。
     edSelection = null;
+    if (edInputMode) { edNormalizeCursor(); edRenderCursor(); }   // 光标所在的小节可能已在文本里删掉
     edRenderSelection();
     edGraphicalRendered = true;
     ph.parentElement.classList.add('hidden');
@@ -893,6 +896,76 @@ function edUpdateHighlight() {
   }
 }
 
+// ── 状态栏（阶段 8.5）────────────────────────────────────────────────────────
+// 底栏中间一行：选中的是第几小节第几拍、什么音、多长。操作的回执（「已复制 3 个音符」）
+// 也说在这里几秒钟，不再弹提示条盖住谱面。
+
+let edSaidTimer = 0;
+
+/** How a section's measures make up its printed bars, for jianpu-status.js. */
+function edBars(section) {
+  const render = (edRenders || [])[section] || {};
+  return { joined: (render.repeats || {}).joined, pickup: !!render.anacrusis, offsets: render.barOffsets };
+}
+
+/** Says something in the status bar for a while; the next selection takes its place. */
+function edSay(text) {
+  clearTimeout(edSaidTimer);
+  $('ed-selinfo').textContent = text;
+  $('ed-selinfo').title = text;
+  edSaidTimer = setTimeout(edSyncStatus, 3000);
+}
+
+const edPlaceText = ({ bar, beat }) => (bar > 0 ? t('w.ed.st.place', { bar, beat }) : t('w.ed.st.pickup', { beat }));
+
+/** The name of a length ("dotted quarter"), or its number of beats when no single note is that long. */
+function edLengthText(quarters) {
+  const value = noteValue(quarters);
+  if (!value) return t('w.ed.st.quarters', { n: Math.round(quarters * 1000) / 1000 });
+  const name = t(`w.ed.st.value_${String(value.name).replace('.', '_')}`);
+  return value.dotted ? t('w.ed.st.dotted', { name }) : name;
+}
+
+function edPitchText(note) {
+  const octave = (note.upper_dots || 0) - (note.lower_dots || 0);
+  const digit = `${{ '#': '♯', b: '♭' }[note.accidental] || ''}${note.symbol}`;
+  return octave ? t(`w.ed.st.${octave > 0 ? 'up' : 'down'}_${Math.min(3, Math.abs(octave))}`, { digit }) : digit;
+}
+
+/** What the status bar says now: the cursor while entering notes, else the selection, else nothing. */
+function edStatusText() {
+  const refs = edInputMode ? [edCursor].filter(Boolean) : edSelectedRefs();
+  const section = refs.length && edDoc ? edDoc.sections[refs[0].section] : null;
+  if (!section) return '';
+  const bars = edBars(refs[0].section);
+  // 声部中途换拍号会另开一个分段，它仍是同一个声部
+  const partAt = (upTo) => edDoc.sections.filter((s, i) => i <= upTo && (i === 0 || s.opens_part !== false)).length;
+  const said = partAt(edDoc.sections.length - 1) > 1 ? [t('w.ed.st.part', { n: partAt(refs[0].section) })] : [];
+  said.push(edPlaceText(positionOf(section, refs[0], bars)));
+  if (edInputMode) return [t('w.ed.input_mode'), ...said].join(' · ');
+  const last = refs[refs.length - 1];
+  if (refs.length > 1) {
+    said[said.length - 1] += ` – ${edPlaceText(positionOf(section, last, bars))}`;
+    return [...said, t('w.ed.st.count', { n: refs.length })].join(' · ');
+  }
+  const note = edModelNote(last);
+  if (!note) return '';
+  return [...said, edPitchText(note), edLengthText(soundingLength(section, last)), note.dynamic].filter(Boolean).join(' · ');
+}
+
+export function edSyncStatus() {
+  clearTimeout(edSaidTimer);
+  const text = edStatusText();
+  $('ed-selinfo').textContent = text;
+  $('ed-selinfo').title = text;   // 窄窗口下放不下时悬停可看全
+}
+
+/** Brings what shows the selection besides the score up to date. */
+function edSyncFollowers() {
+  edSyncPalette();
+  edSyncStatus();
+}
+
 // ── 鼠标选择（阶段5.2）────────────────────────────────────────────────────────
 // 选中态**不能**复用 fork 的高亮机制：那套是直接改 `<text>`/`<path>` 的 fill
 // （见 vendor 里的 highlightElement），播放高亮一染色就会把选中色盖掉，反之亦然。
@@ -909,7 +982,7 @@ function edSelectionRange() {
 }
 
 function edRenderSelection() {
-  edSyncPalette();
+  edSyncFollowers();
   const container = $('ed-gr-container');
   container.querySelectorAll('.jp-sel-rect').forEach((el) => el.remove());
   const range = edSelectionRange();
@@ -1027,7 +1100,7 @@ function edFocusedRef() {
 
 /** 编辑后把选区落回同一个音符；音符已被删掉时退而选原位置上的那个。 */
 function edReselect(ref, fallbackIndex, lastRef) {
-  if (!ref) { edSyncPalette(); return; }   // 选区多半刚被清掉（删除、粘贴之后）
+  if (!ref) { edSyncFollowers(); return; }   // 选区多半刚被清掉（删除、粘贴之后）
   const notes = edSectionNotes[ref.section] || [];
   const locate = (r) => notes.findIndex(
     (n) => n.ref && n.ref.measure === r.measure && n.ref.index === r.index);
@@ -1312,6 +1385,7 @@ function edCaretGeometry(staff, atStart) {
 }
 
 function edRenderCursor() {
+  if (edInputMode) edSyncStatus();
   const container = $('ed-gr-container');
   container.querySelectorAll('.jp-caret').forEach((el) => el.remove());
   if (!edInputMode || !edCursor) return;
@@ -1392,13 +1466,12 @@ function edSetInputMode(on) {
       ? { section: ref.section, measure: ref.measure, index: ref.index }
       : { section: 0, measure: 0, index: 0 };
     edNormalizeCursor();
-    toast(t('w.ed.input_mode_on'));
   } else {
     edCursor = null;
-    toast(t('w.ed.input_mode_off'));
   }
   edRenderModeChip();
   edRenderCursor();
+  edSay(t(edInputMode ? 'w.ed.input_mode_on' : 'w.ed.input_mode_off'));
 }
 
 /** 用当前黏滞属性造一个待插入的音符。 */
@@ -1524,11 +1597,12 @@ const ED_HEADER_FIELDS = [
 function edSyncHeaderForm() {
   $('ed-gr-toolbar').classList.toggle('hidden', !edDoc);
   $('ed-palette').classList.toggle('hidden', !edDoc || !edPaletteOpen);   // 开关在工具条上，跟着它一起收
-  edSyncPalette();
+  edSyncFollowers();
   if (!edDoc) { edCloseHdrPop(); return; }
   edSyncZoomUI();
   const measures = Math.max(...edDoc.sections.map((sec) => sec.measures.length), 0);
-  $('ed-gr-goto').max = String(Math.max(1, measures));
+  $('ed-gr-goto').min = String(barNumber(0, edBars(0)));
+  $('ed-gr-goto').max = String(Math.max(1, barNumber(measures - 1, edBars(0))));
   for (const { input, field } of ED_HEADER_FIELDS) {
     const el = $(input);
     if (el === document.activeElement) continue;
@@ -1953,7 +2027,7 @@ function edCopySelection() {
   const count = fragment.aligned
     ? fragment.measures.reduce((sum, m) => sum + m.length, 0)
     : fragment.notes.length;
-  toast(t(fragment.aligned ? 'w.ed.copied_measures' : 'w.ed.copied_notes',
+  edSay(t(fragment.aligned ? 'w.ed.copied_measures' : 'w.ed.copied_notes',
     { n: fragment.aligned ? fragment.measures.length : count }));
   edMirrorToSystemClipboard(fragment, edDoc.sections[refs.section]);
 }

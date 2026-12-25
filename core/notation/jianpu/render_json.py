@@ -211,7 +211,18 @@ def _body_repeats(section: 'JianpuSection', opens_part: bool, ends_part: bool) -
             joined.add(index)
     if ends_part:
         ends.discard(count - 1)
-    return {'starts': starts, 'ends': ends, 'joined': joined, 'voltas': voltas, 'uneven_percent': uneven}
+    return {'starts': starts, 'ends': ends, 'joined': joined, 'voltas': voltas, 'uneven_percent': uneven,
+            'opened': {index: at % bar for index, at in opened.items()}}
+
+
+def bar_offsets(section: 'JianpuSection') -> dict[str, float]:
+    """How far into its bar each measure begins, in quarters, for those that do not begin one.
+
+    A pickup counts back from its barline; a measure after a repeat that cut
+    the bar carries on where it was cut, and every ending where the repeat's
+    body stopped. Keyed by measure as JSON keys are, strings.
+    """
+    return {str(index): at for index, at in _body_repeats(section, True, False)['opened'].items() if at > 1e-6}
 
 
 def score_repeats(

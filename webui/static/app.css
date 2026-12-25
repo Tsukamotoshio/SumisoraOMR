@@ -392,6 +392,8 @@ button { font-family: inherit; cursor: default; }
 .chipbtn[aria-pressed="true"] { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 40%, var(--border)); }
 .edtext > .edtext-head { padding: 6px 10px; }
 .edtext-head #ed-keys { margin-left: auto; }   /* 快捷键与符号参考靠右放在一起（8.0c、8.3） */
+.ed-selinfo { flex: 0 1 auto; min-width: 0; padding: 0 6px; font-size: 12.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }   /* 状态栏（8.5） */
+.edtext-head .chipbtn { flex: none; }
 .edtext .chev { transition: transform .15s; }
 .edtext .ed-body { flex: none; height: clamp(140px, 30vh, 340px); }
 .edtext.collapsed > .edtext-head { border-bottom: none; }
@@ -632,8 +634,9 @@ pre.license {
   border: 1px solid var(--border-strong); border-left: 3px solid var(--border-strong);
   border-radius: 10px; padding: 10px 18px; font-size: 13px; box-shadow: var(--shadow);
   opacity: 0; transform: translateY(6px); transition: opacity .2s, transform .2s;
-  pointer-events: auto; max-width: 70vw;
+  pointer-events: none; max-width: 70vw;   /* 只是告知的提示条不挡下面的谱面（#19） */
 }
+.toast.clickable, .toast:has(.toast-action) { pointer-events: auto; }
 .toast.show { opacity: 1; transform: translateY(0); }
 .toast.sev-error { border-left-color: var(--danger); }
 .toast.sev-warning { border-left-color: var(--warning); }
