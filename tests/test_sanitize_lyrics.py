@@ -78,3 +78,17 @@ def test_sanitize_still_drops_the_separate_midi_score(tmp_path):
     p.write_text(LY, encoding='utf-8')
     sanitize_generated_lilypond_file(p, 'X')
     assert 'MIDI STAFF' not in p.read_text(encoding='utf-8')
+
+
+def test_hanzi_lyrics_get_fonts_that_can_be_embedded(tmp_path):
+    # Left to fontconfig, hanzi may come from a variable font LilyPond cannot embed, and vanish from the PDF.
+    score = '\\version "2.24.4"\n\\paper { }\n\\score {\n<< \\new Lyrics { \\lyricmode { %s } } >>\n}\n'
+    p = tmp_path / 'x.ly'
+    p.write_text(score % '大 海', encoding='utf-8')
+    sanitize_generated_lilypond_file(p, 'X')
+    text = p.read_text(encoding='utf-8')
+    fonts = text.index('#:roman "C059')
+    assert text.rindex('\\paper {', 0, fonts) < fonts < text.index('\\score {')
+    p.write_text(score % 'la la', encoding='utf-8')
+    sanitize_generated_lilypond_file(p, 'X')
+    assert 'SimSun' not in p.read_text(encoding='utf-8')

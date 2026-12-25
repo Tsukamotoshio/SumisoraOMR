@@ -25,6 +25,7 @@ export const SHORTCUTS = [
   { id: 'natural', group: 'select', mode: 'select', keys: ['n'], show: 'n', label: 'w.ed.key.natural', differs: 'w.ed.key.ms_n' },
   { id: 'delete-note', group: 'select', mode: 'select', keys: ['Delete', 'Backspace'], show: 'Delete', label: 'w.ed.key.delete_note', differs: 'w.ed.key.ms_delete' },
   { id: 'palette', group: 'select', mode: 'select', keys: ['d', 'D'], show: 'D', label: 'w.ed.key.palette', differs: 'w.ed.key.ms_letters' },
+  { id: 'lyrics', group: 'select', mode: 'select', ctrl: true, keys: ['l'], show: 'Ctrl+L', label: 'w.ed.key.lyrics' },
   { id: 'select-prev', group: 'select', mode: 'select', keys: ['ArrowLeft'], show: '←', label: 'w.ed.key.select_prev' },
   { id: 'select-next', group: 'select', mode: 'select', keys: ['ArrowRight'], show: '→', label: 'w.ed.key.select_next' },
 
@@ -69,7 +70,7 @@ export const CONTEXT_MENU = {
   note: [
     [{ id: 'longer' }, { id: 'shorter' }, { id: 'dot' }],
     [{ id: 'sharp' }, { id: 'flat' }, { id: 'natural' }, { id: 'octave-up' }, { id: 'octave-down' }],
-    [{ id: 'palette', label: 'w.ed.menu.marks' }],
+    [{ id: 'palette', label: 'w.ed.menu.marks' }, { id: 'lyrics', label: 'w.ed.menu.lyrics' }],
     [{ id: 'copy', label: 'w.ed.menu.copy' }, { id: 'paste', label: 'w.ed.menu.paste' }, { id: 'delete-note' }],
     [{ id: 'insert-measure' }, { id: 'delete-measure' }],
   ],

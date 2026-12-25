@@ -9,12 +9,13 @@ import { PdfView } from './pdfview.js';
 import { lintJianpuText, isHeaderLine } from './jianpu-lint.js';
 import { jianpuPlayer, activeNotesAt } from './jianpu-play.js';
 import { barNumber, measureOfBar, noteValue, positionOf, soundingLength } from './jianpu-status.js';
+import { lyricCommands, printableLyric, splitLyrics, typedLyric } from './lyric-entry.js';
 import { PALETTE } from './palette.js';
 import { CONTEXT_MENU, SHORTCUTS, SHORTCUT_GROUPS, matchShortcut } from './shortcuts.js';
 import {
   SCORE_FONTS, NOTE_HEIGHT, PAGE_STAFF_LENGTH, FIRST_INDENT, loadScoreFonts, canPage, drawPages, printSheets,
 } from './scorepage.js';
-import { getNote, allRefs,
+import { refEquals, getNote, allRefs,
   EditHistory, KEY_TONICS, barQuarterLength, blankMeasureNotes, extractFragment,
   TIME_SIG_DENOMINATORS, formatKeyHeader, formatTimeSig, insertConsumingCommands,
   noteRef, orderBatch, parseKeyHeader, parseTimeSig, pasteMeasuresCommands,
@@ -963,6 +964,7 @@ export function edSyncStatus() {
 
 /** Brings what shows the selection besides the score up to date. */
 function edSyncFollowers() {
+  edFollowLyric();
   edSyncPalette();
   edSyncStatus();
 }
@@ -1246,9 +1248,162 @@ document.addEventListener('click', (e) => {
 
 // 双击一格（音符、休止、横线都行）：从那里开始录入
 $('ed-gr-container').addEventListener('dblclick', (e) => {
-  if (edDrawnIsBehind() || e.target.closest('[data-header], [data-signature], [data-lyric-at], [data-dynamic]')) return;
+  if (edDrawnIsBehind() || e.target.closest('[data-header], [data-signature], [data-dynamic]')) return;
+  if (e.target.closest('[data-lyric-at]')) {   // 双击一个字：改这个字
+    const hit = edInputMode ? null : edNoteAt(e.target);
+    if (!hit) return;
+    edSetSelection(hit.section, hit.index, false);
+    edOpenLyrics(Number(e.target.closest('[data-lyric]')?.dataset.lyric) || 1);
+    return;
+  }
   const at = edSlotRefAt(e.target);
   if (at) edSetInputMode(true, at);
+});
+
+// ── 歌词录入（阶段 8.7）─────────────────────────────────────────────────────
+// 输入框跟着选中的那个音走：空格、连字符把字放到这个音上，选区移到下一个音，框也就到了那里。
+// 于是撤销、状态栏、滚进视野都不用另写——历史每一步记着动手前的选区，撤销一步就回到那个音。
+
+const ED_MAX_VERSE = 9;      // jianpu-ly 的段号只认一位数
+let edLyric = null;          // { verse, ref, touched }：框开着时；touched＝用户改过框里的字
+
+const edLyricNotes = () => (edSectionNotes[edSelection.section] || []).map((n) => {
+  const ref = noteRef(edSelection.section, n.ref.measure, n.ref.index);
+  return { ref, note: edModelNote(ref) };
+});
+
+async function edOpenLyrics(verse = 1) {
+  while (edPushesOut) await edPushing;   // 上一次编辑画完会重设选区，那时框里可能已经打了字
+  if (!edSelection || !edDoc || edDrawnIsBehind() || !await edConfirmFirstEdit() || !edSelection) return;
+  edLyric = { verse, ref: null, touched: false };
+  $('ed-lyric').classList.remove('hidden');
+  edSetSelection(edSelection.section, Math.min(edSelection.anchor, edSelection.focus), false);
+  $('ed-lyric-text').focus();
+}
+
+/** Puts the box under the selected note, with its syllable when it is another note than before. */
+function edFollowLyric() {
+  if (!edLyric) return;
+  const ref = edFocusedRef();
+  const note = edModelNote(ref);
+  if (!note) { edCloseLyrics(); return; }
+  const text = $('ed-lyric-text');
+  if (!edLyric.ref || !refEquals(edLyric.ref, ref)) {
+    const entry = (note.lyrics || {})[edLyric.verse];
+    Object.assign(edLyric, { ref, touched: false });
+    text.value = entry ? typedLyric(entry[0]) : '';
+    text.select();
+    $('ed-lyric-verse').textContent = t('w.ed.lyric.verse', { n: edLyric.verse });
+  }
+  edPlaceLyric();
+}
+
+function edPlaceLyric() {
+  if (!edLyric || !edSelection) return;
+  const staff = $('ed-gr-container').children[edSelection.section];
+  const drawn = (edSectionNotes[edSelection.section] || [])[edSelection.focus];
+  const g = staff && drawn && staff.querySelector(`g[data-id="${CSS.escape(window.jr.noteElementId(drawn.start, drawn.pitch))}"]`);
+  if (!g) return;
+  const note = g.getBoundingClientRect();
+  // 已经有字：盖在那个字上；还没有：贴着音符下面
+  const word = staff.querySelector(`text[data-lyric-at="${drawn.start}"][data-lyric="${edLyric.verse}"]`);
+  const stage = $('ed-gr-stage').getBoundingClientRect();
+  const view = $('ed-gr-container').getBoundingClientRect();
+  const box = $('ed-lyric');
+  const top = word ? word.getBoundingClientRect().top - 3 : note.bottom + 4;
+  box.style.left = `${Math.max(4, Math.min(note.left - $('ed-lyric-text').offsetLeft, view.right - box.offsetWidth - 4) - stage.left)}px`;
+  box.style.top = `${top - stage.top}px`;
+  // 谱面滚走时框不能浮在工具条上；用透明而不是隐藏，隐藏会丢掉键盘焦点
+  box.style.opacity = note.bottom < view.top || top > view.bottom - 10 ? '0' : '';
+}
+
+/**
+ * Puts what is in the box on the notes, from the current one on: { count: notes used, changed }.
+ * *hyphen*: whether the last syllable goes on into the next; left out, it stays as it was.
+ */
+function edPutLyrics(hyphen) {
+  const notes = edLyricNotes().slice(edSelection.focus);
+  const had = ((notes[0].note || {}).lyrics || {})[edLyric.verse];
+  if (!edLyric.touched && !(hyphen && had && !had[1])) return { count: 1, changed: false };   // 路过，没改
+  const raw = $('ed-lyric-text').value;
+  const text = edLyric.touched ? printableLyric(raw) : raw;
+  const syllables = splitLyrics(text);
+  if (!syllables.length && raw.trim()) {   // 打的全是印不出来的字符：不能当成清空，把原有的字删掉
+    edLyric.touched = false;
+    return { count: 1, changed: false, said: t('w.ed.lyric.unprintable') };
+  }
+  if (syllables.length) {
+    const last = syllables[syllables.length - 1];
+    if (hyphen !== undefined) last[1] = hyphen;
+    else if (syllables.length === 1 && had) last[1] = last[1] || !!had[1];
+  }
+  const cmds = lyricCommands(notes, edLyric.verse, syllables);
+  const changed = cmds.length > 0 && edHistory.doGroup(cmds);
+  edLyric.touched = false;
+  const extra = syllables.length - notes.length;
+  const said = extra > 0 ? t('w.ed.lyric.too_long', { n: extra }) : (text !== raw ? t('w.ed.lyric.unprintable') : '');
+  return { count: Math.min(notes.length, Math.max(1, syllables.length)), changed, said };
+}
+
+/** Puts the box's text down and goes *delta* notes on (counted past what was put down) or to verse *verse*. */
+function edLyricStep(delta, { hyphen, verse = edLyric.verse } = {}) {
+  const { count, changed, said } = edPutLyrics(hyphen);
+  const { section, focus } = edSelection;
+  const last = edSectionNotes[section].length - 1;
+  const next = delta > 0 ? focus + count - 1 + delta : focus + delta;
+  const ended = next > last;   // 后面没有音了：留在最后一个音上接着打，会把刚放好的字换掉
+  if (ended) edCloseLyrics();
+  else Object.assign(edLyric, { ref: null, verse });   // 重新读框里的字，哪怕还在同一个音上
+  edSetSelection(section, Math.max(0, Math.min(last, next)), false);
+  if (changed) edPushModel(edFocusedRef, focus);
+  if (said || ended) toast(said || t('w.ed.lyric.ended'), { severity: 'warning' });
+}
+
+async function edLyricUndo(redo) {
+  const text = $('ed-lyric-text');
+  text.readOnly = true;   // 撤销画完会把框移到别的音上，这之间打的字没处放
+  edLyric.ref = null;
+  try { await edUndoRedo(redo); } finally { text.readOnly = false; }
+}
+
+/** Closes the box; *keep*: with what was typed put down first. */
+function edCloseLyrics(keep = false) {
+  if (!edLyric) return;
+  const { changed, said } = keep && edSelection && edDoc ? edPutLyrics() : {};
+  edLyric = null;
+  $('ed-lyric').classList.add('hidden');
+  if (changed) edPushModel(edFocusedRef, edSelection.focus);
+  if (said) toast(said, { severity: 'warning' });
+}
+
+$('ed-lyric-text').addEventListener('input', () => { if (edLyric) edLyric.touched = true; edPlaceLyric(); });
+// 切到别的窗口再回来，框还在；点到别处就收
+$('ed-lyric-text').addEventListener('blur', () => { if (document.hasFocus()) edCloseLyrics(true); });
+$('ed-gr-container').addEventListener('scroll', edPlaceLyric);
+$('ed-lyric-text').addEventListener('keydown', (e) => {
+  if (!edLyric || e.isComposing || e.keyCode === 229) return;   // 输入法正在组字：空格、方向键是选字用的
+  const text = e.target;
+  const ctrl = e.ctrlKey || e.metaKey;
+  const caret = text.selectionStart === text.selectionEnd ? text.selectionStart : -1;
+  const act = (run) => { e.preventDefault(); e.stopPropagation(); run(); };
+  if (ctrl) {
+    const key = e.key.toLowerCase();
+    const redo = key === 'y' || (key === 'z' && e.shiftKey);
+    if ((key === 'z' || redo) && !edLyric.touched) act(() => edLyricUndo(redo));
+    else if (key === 's') act(() => { edLyricStep(0); edSave(); });
+    else if (key === 'l') act(() => edCloseLyrics(true));
+    return;
+  }
+  if (e.altKey) return;
+  if (e.key === ' ' || e.key === 'Tab') act(() => edLyricStep(e.shiftKey ? -1 : 1, e.shiftKey || e.key === 'Tab' ? {} : { hyphen: false }));
+  else if (e.key === '-') act(() => { if (text.value.trim()) edLyricStep(1, { hyphen: true }); });
+  else if (e.key === '_' && !text.value) act(() => edLyricStep(1));          // 这个音不唱字（前一个字拖过来）
+  else if (e.key === 'ArrowLeft' && caret === 0) act(() => edLyricStep(-1));
+  else if (e.key === 'ArrowRight' && caret === text.value.length) act(() => edLyricStep(1));
+  else if (e.key === 'Backspace' && !text.value) act(() => edLyricStep(-1));
+  else if (e.key === 'ArrowUp') act(() => edLyricStep(0, { verse: Math.max(1, edLyric.verse - 1) }));
+  else if (e.key === 'ArrowDown') act(() => edLyricStep(0, { verse: Math.min(ED_MAX_VERSE, edLyric.verse + 1) }));
+  else if (e.key === 'Enter' || e.key === 'Escape') act(() => edCloseLyrics(true));
 });
 
 // ── 键盘编辑（阶段5.3b）──────────────────────────────────────────────────────
@@ -1298,6 +1453,8 @@ function edPushModel(...args) {
 
 let edPushing = Promise.resolve();   // 还在路上的图形编辑
 let edPushesOut = 0;
+let edPushSeq = 0;     // 发出的次序；桥的每次调用各在一个线程里，回来的次序不保证
+let edPushShown = 0;
 
 /** True while the drawn score is behind the model or the text: what is seen there may be something else by now. */
 const edDrawnIsBehind = () => edPushesOut > 0 || edDrawnText !== $('ed-text').value;
@@ -1309,7 +1466,12 @@ async function edSettledText() {
 }
 
 async function edSendModel(keepRef, fallbackIndex, lastRef) {
+  const gen = edLoadGen;
+  const seq = ++edPushSeq;
+  edSetDirty(true);   // 模型已经改了：结果回来之前点“返回”也要问
   const r = await api().editor_apply_doc(edDoc);
+  if (gen !== edLoadGen || seq < edPushShown) return;   // 等待期间打开了别的文件，或更新的一次已经先回来
+  edPushShown = seq;
   if (!r.ok) {
     toast(t('w.ed.edit_failed', { e: r.error || '' }), { severity: 'error' });
     return;
@@ -1319,13 +1481,13 @@ async function edSendModel(keepRef, fallbackIndex, lastRef) {
   // input 处理器顺带做的那几件事得在这里自己做一遍。
   const ta = $('ed-text');
   ta.value = r.text;
-  edSetDirty(true);
   edUpdateGutter();
   edRunLint();
   clearTimeout(edGraphicalTimer);   // 作废可能还在等的那次文本触发重绘
   await edDrawRenders(r.renders);
   edDrawnText = r.text;
-  edReselect(keepRef, fallbackIndex, lastRef);
+  // 函数：到这时才问该选谁。歌词录入一个音接一个音，画完这次时用户多半已经在下一个音上了
+  edReselect(typeof keepRef === 'function' ? keepRef() : keepRef, fallbackIndex, lastRef);
   edRenderCursor();
   edSyncHeaderForm();
 }
@@ -2277,6 +2439,7 @@ const ED_ACTIONS = {
   natural: () => edEditSelection('natural'),
   'delete-note': () => edEditSelection('delete-note'),
   palette: () => (edSelectedRefs().length ? edFocusPalette() : false),
+  lyrics: () => (edSelectedRefs().length ? edOpenLyrics() : false),
   'select-prev': (e) => edStepSelection(-1, e.shiftKey),
   'select-next': (e) => edStepSelection(1, e.shiftKey),
   'input-mode': () => edSetInputMode(!edInputMode),
@@ -2690,7 +2853,9 @@ async function edExportAsDrawn() {
   let sheets = null;
   try {
     const gen = edLoadGen;
-    const data = await api().editor_graphical_data($('ed-text').value);
+    const body = await edSettledText();
+    if (gen !== edLoadGen) return;
+    const data = await api().editor_graphical_data(body);
     if (!data.ok) {
       toast(data.error === 'parse_error' ? t('w.ed.export_as_drawn_unreadable', { line: data.line })
         : t('w.tp.export_failed', { e: data.message || data.error || '' }), { severity: 'error' });

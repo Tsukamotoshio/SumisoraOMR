@@ -305,6 +305,29 @@ def ensure_lilypond_font_block(text: str) -> str:
     return font_block + text
 
 
+_CJK_TEXT_RE = re.compile(r'[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]')
+# set-global-fonts 只在 \\paper 里才起作用。不指定汉字字体时 fontconfig 自己挑，在装有 NotoSerifJP-VF 等
+# 可变字体的机器上会挑中它，LilyPond 嵌不进去，歌词里的字就无声地从 PDF 里消失。宋体随 Windows 提供，简繁假名都有。
+_CJK_LYRIC_FONTS = (
+    '\\paper {\n'
+    '  #(define fonts\n'
+    '    (set-global-fonts\n'
+    '     #:roman "C059,DejaVu Serif,SimSun,NSimSun,Microsoft YaHei,Noto Serif CJK SC"\n'
+    '     #:factor (/ staff-height pt 20)))\n'
+    '}\n'
+)
+
+
+def ensure_embeddable_cjk_fonts(text: str) -> str:
+    """Name the fonts of CJK lyrics, so that LilyPond does not fall back to one it cannot embed.
+
+    A score without CJK text is returned as it is.
+    """
+    if _CJK_LYRIC_FONTS in text or not _CJK_TEXT_RE.search(text):
+        return text
+    return text.replace('\\score {', _CJK_LYRIC_FONTS + '\\score {', 1)
+
+
 def build_lilypond_title_markup(title: str, composer: str = '') -> str:
     """Build a LilyPond \\markup block that displays the title (and optional composer) at the top of the page."""
     safe_title = escape_lilypond_text(title.strip())
@@ -529,7 +552,7 @@ def sanitize_generated_lilypond_file(
             extra_markup = title_markup + lyrics_markup
             if extra_markup and '\\score {' in rebuilt and '\\fill-line { \\fontsize #3 \\bold' not in rebuilt.split('\\score {', 1)[0]:
                 rebuilt = rebuilt.replace('\\score {', extra_markup + '\\score {', 1)
-            ly_path.write_text(_ensure_tagline_suppressed(ensure_lilypond_font_block(rebuilt)), encoding='utf-8')
+            ly_path.write_text(_ensure_tagline_suppressed(ensure_embeddable_cjk_fonts(ensure_lilypond_font_block(rebuilt))), encoding='utf-8')
             return
 
     text = text.replace('WithStaff NextPart', 'NextPart')
@@ -544,7 +567,7 @@ def sanitize_generated_lilypond_file(
     extra_markup = title_markup + lyrics_markup
     if extra_markup and '\\score {' in text and '\\fill-line { \\fontsize #3 \\bold' not in text.split('\\score {', 1)[0]:
         text = text.replace('\\score {', extra_markup + '\\score {', 1)
-    ly_path.write_text(_ensure_tagline_suppressed(ensure_lilypond_font_block(text)), encoding='utf-8')
+    ly_path.write_text(_ensure_tagline_suppressed(ensure_embeddable_cjk_fonts(ensure_lilypond_font_block(text))), encoding='utf-8')
 
 
 def copy_generated_pdf(src: Path, output_pdf_path: Path) -> None:

@@ -425,6 +425,20 @@ export function applyCommand(doc, cmd) {
       note.hairpin_end = value;
       return { type: 'restore_note', ref: cmd.ref, note: before };
     }
+    case 'set_lyric': {
+      // value 是 [音节, 是否连到下一个]，null 去掉这一段在这个音上的字。休止与横线不唱
+      // （primitives.lyric_target_notes 数音节时跳过它们），放上去写回文本就丢了。
+      const note = getNote(doc, cmd.ref);
+      if (!note || !canCarryMark(note) || !Number.isInteger(cmd.verse) || cmd.verse < 1) return null;
+      const had = (note.lyrics || {})[cmd.verse] || null;
+      const value = cmd.value && cmd.value[0] ? [String(cmd.value[0]), !!cmd.value[1]] : null;
+      if (value ? had && had[0] === value[0] && !!had[1] === value[1] : !had) return null;
+      const before = cloneNote(note);
+      note.lyrics = { ...note.lyrics };
+      if (value) note.lyrics[cmd.verse] = value;
+      else delete note.lyrics[cmd.verse];
+      return { type: 'restore_note', ref: cmd.ref, note: before };
+    }
     case 'set_duration': {
       const note = getNote(doc, cmd.ref);
       if (!note) return null;
