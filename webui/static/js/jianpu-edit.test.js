@@ -1549,3 +1549,18 @@ test('heldNoteIndex: another pitch, or a time after the note ends, finds nothing
 test('heldNoteIndex: no notes, no match', () => {
   assert.equal(heldNoteIndex(undefined, 1, 60), -1);
 });
+
+test('undo and redo hand back what was selected on either side of the edit', () => {
+  const doc = makeDoc();
+  let selected = 'both';
+  const history = new EditHistory(doc, () => selected);
+  assert.ok(history.do({ type: 'set_octave', ref: noteRef(0, 0, 0), delta: 1 }));
+  selected = 'after';
+  assert.ok(history.undo());
+  assert.equal(history.restored, 'both');
+  selected = 'both';
+  assert.ok(history.redo());
+  assert.equal(history.restored, 'after');
+  assert.ok(history.undo());
+  assert.equal(history.restored, 'both');
+});

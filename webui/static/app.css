@@ -150,6 +150,7 @@ button { font-family: inherit; cursor: default; }
 @font-face { font-family: 'Jianpu Time'; src: url('fonts/emmentaler-20.otf') format('opentype'); font-weight: 400; }
 .graphical-container { max-width: 100%; overflow: auto; background: var(--card); border-radius: 8px; padding: 12px; }
 .graphical-container svg { display: block; }
+.ed-lasso { position: fixed; z-index: 4; pointer-events: none; border: 1px solid var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); }   /* 拖拽框选（8.6） */
 /* 阶段 V3b：保存时在这里按 PDF 的行宽排一遍，取每行从哪一小节开始 */
 .graphical-offscreen { position: fixed; left: -99999px; top: 0; width: 1600px; visibility: hidden; pointer-events: none; }
 .graphical-staff + .graphical-staff { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--border); }

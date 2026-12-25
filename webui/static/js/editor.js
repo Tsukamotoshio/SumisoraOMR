@@ -14,7 +14,7 @@ import { CONTEXT_MENU, SHORTCUTS, SHORTCUT_GROUPS, matchShortcut } from './short
 import {
   SCORE_FONTS, NOTE_HEIGHT, PAGE_STAFF_LENGTH, FIRST_INDENT, loadScoreFonts, canPage, drawPages, printSheets,
 } from './scorepage.js';
-import {
+import { getNote, allRefs,
   EditHistory, KEY_TONICS, barQuarterLength, blankMeasureNotes, extractFragment,
   TIME_SIG_DENOMINATORS, formatKeyHeader, formatTimeSig, insertConsumingCommands,
   noteRef, orderBatch, parseKeyHeader, parseTimeSig, pasteMeasuresCommands,
@@ -369,6 +369,7 @@ let edRenders = null;   // 最近一次画上去的投影（缩放拿它重画�
  */
 async function edDrawRenders(renders, { reload = true } = {}) {
   edCloseMenu();   // 菜单记着的是旧画面上的位置
+  edEndLasso();
   const jr = await edLoadJianpuRenderLib();
   edRenders = renders;
   const container = $('ed-gr-container');
@@ -829,7 +830,7 @@ async function edRenderGraphical({ quiet = false } = {}) {
     // 源头）；图形侧编辑则反过来由模型生成文本。任一时刻只有一个方向在动，
     // 这样就不存在"两份表示互相同步"那种永远修不完的 bug（B4 第1条）。
     edDoc = r.doc || null;
-    edHistory = edDoc ? new EditHistory(edDoc) : null;
+    edHistory = edDoc ? new EditHistory(edDoc, edSelectionMark) : null;
     edSyncHeaderForm();
     edLossy = r.lossy || null;      // 本文件写回时会丢什么（Python 侧实测得出）
     // 文本重解析后音符下标可能已不指向原来那个音符，选中态作废。
@@ -981,7 +982,20 @@ function edSelectionRange() {
   return { section, from: Math.min(anchor, focus), to: Math.max(anchor, focus) };
 }
 
-function edRenderSelection() {
+/** The selection by model address, for the history to hand back: { anchor, focus }, or null. */
+function edSelectionMark() {
+  if (!edSelection || edInputMode) return null;   // 录入时那个选区是进模式前留下的，与改动无关
+  const at = (index) => {
+    const note = (edSectionNotes[edSelection.section] || [])[index];
+    return note && note.ref ? noteRef(edSelection.section, note.ref.measure, note.ref.index) : null;
+  };
+  const anchor = at(edSelection.anchor);
+  const focus = at(edSelection.focus);
+  return anchor && focus ? { anchor, focus } : null;
+}
+
+/** *reveal*: scroll the focus note into view; not while a drag is choosing the notes. */
+function edRenderSelection({ reveal = true } = {}) {
   edSyncFollowers();
   const container = $('ed-gr-container');
   container.querySelectorAll('.jp-sel-rect').forEach((el) => el.remove());
@@ -991,10 +1005,16 @@ function edRenderSelection() {
   if (!staff) return;
   const notes = edSectionNotes[range.section] || [];
   let focusG = null;
+  // 先把位置全量完再插色块：量一个插一个会让浏览器逐个音重新排版，长谱上框选时每帧都要付一遍
+  const groups = new Map();
+  for (const g of staff.querySelectorAll('g[data-id]')) {
+    const id = g.getAttribute('data-id');
+    if (!groups.has(id)) groups.set(id, g);
+  }
+  const found = [];
   for (let i = range.from; i <= range.to; i++) {
     const note = notes[i];
-    if (!note) continue;
-    const g = staff.querySelector(`g[data-id="${CSS.escape(window.jr.noteElementId(note.start, note.pitch))}"]`);
+    const g = note && groups.get(window.jr.noteElementId(note.start, note.pitch));
     if (!g) continue;
     let box;
     try {
@@ -1004,6 +1024,9 @@ function edRenderSelection() {
     }
     if (!box || box.width <= 0) continue;
     if (i === edSelection.focus) focusG = g;
+    found.push([g, box]);
+  }
+  for (const [g, box] of found) {
     const pad = 2;
     const rect = document.createElementNS(SVGNS, 'rect');
     rect.setAttribute('class', 'jp-sel-rect');
@@ -1017,7 +1040,29 @@ function edRenderSelection() {
   }
   // 阶段5.6c-2：方向键移选择、或编辑后重新落回某个音符时，把**焦点**那一个滚进来。
   // 只看焦点不看整个选区：整段比视野长时，用户关心的是自己刚走到的那一头。
-  edReveal(focusG);
+  if (reveal) edReveal(focusG);
+}
+
+/** True when the selection or the cursor has moved since playback last started: playing again starts there. */
+let edPlayElsewhere = false;
+
+/** Before playing: goes to the selection (or the cursor's measure), as in MuseScore; a paused position is resumed. */
+function edSeekToSelection() {
+  if (!edPlayElsewhere && jianpuPlayer.positionSec > 0) return;
+  edPlayElsewhere = false;
+  let section = 0;
+  let start = 0;
+  if (edInputMode && edCursor) {
+    const span = edMeasureSpan(edCursor.section, edCursor.measure);
+    if (!span) return;
+    ({ section } = edCursor);
+    ({ start } = span);
+  } else if (edSelection) {
+    ({ section } = edSelection);
+    ({ start } = edSectionNotes[section][Math.min(edSelection.anchor, edSelection.focus)]);
+  } else return;
+  const timed = jianpuPlayer.notes.find((n) => n.section === section && n.note.start >= start - 1e-6);
+  if (timed) jianpuPlayer.seek(timed.t);
 }
 
 function edSetSelection(section, index, extend) {
@@ -1029,6 +1074,7 @@ function edSetSelection(section, index, extend) {
     edSelection = { section, anchor: index, focus: index };
   }
   edRenderSelection();
+  edPlayElsewhere = true;
 }
 
 function edClearSelection() {
@@ -1083,6 +1129,128 @@ $('ed-gr-container').addEventListener('click', (e) => {
   if (e.target.closest('text[data-dynamic]')) edSetPalette(true);
 });
 
+// ── 拖拽框选、双击（阶段 8.6）───────────────────────────────────────────────
+// 选区是一个声部里**连续**的一段（复制、渐强、撤销都建立在这上面），所以框到的音取头尾、
+// 中间补齐；框到几个声部时，取离起点最近的那个。边拖边显示，松手前就看得见会选中什么。
+
+const ED_LASSO_START = 5;    // 移动这么多像素才算拖，手抖的点击仍是点击
+let edLasso = null;          // { x0, y0, x, y, box, notes }：坐标都是谱面内容里的，滚动不影响
+let edLassoJustEnded = false;
+
+/** Window coordinates to the score's own, which scroll with it. */
+function edScorePoint(clientX, clientY) {
+  const c = $('ed-gr-container');
+  const view = c.getBoundingClientRect();
+  return { x: clientX - view.left + c.scrollLeft, y: clientY - view.top + c.scrollTop };
+}
+
+/** Every selectable note's place on the score. */
+function edNotePlaces() {
+  const places = [];
+  for (const g of $('ed-gr-container').querySelectorAll('g[data-id]')) {
+    const note = edNoteAt(g);
+    const r = note && g.getBoundingClientRect();
+    if (r && r.width > 0) places.push({ ...note, ...edScorePoint(r.left, r.top), w: r.width, h: r.height });
+  }
+  return places;
+}
+
+function edDrawLasso() {
+  const c = $('ed-gr-container');
+  const view = c.getBoundingClientRect();
+  const clampX = (x) => Math.max(view.left, Math.min(view.right, x + view.left - c.scrollLeft));
+  const clampY = (y) => Math.max(view.top, Math.min(view.bottom, y + view.top - c.scrollTop));
+  const { x0, y0, x, y, box } = edLasso;
+  const [left, right] = [clampX(Math.min(x0, x)), clampX(Math.max(x0, x))];
+  const [top, bottom] = [clampY(Math.min(y0, y)), clampY(Math.max(y0, y))];
+  Object.assign(box.style, { left: `${left}px`, top: `${top}px`, width: `${right - left}px`, height: `${bottom - top}px` });
+}
+
+function edSelectByLasso() {
+  const { x0, y0, x, y, notes } = edLasso;
+  const [left, right, top, bottom] = [Math.min(x0, x), Math.max(x0, x), Math.min(y0, y), Math.max(y0, y)];
+  const inside = notes.filter((n) => n.x < right && n.x + n.w > left && n.y < bottom && n.y + n.h > top);
+  const away = (n) => Math.hypot(n.x + n.w / 2 - x0, n.y + n.h / 2 - y0);
+  const nearest = inside.reduce((best, n) => (!best || away(n) < away(best) ? n : best), null);
+  let next = null;
+  if (nearest) {
+    const picked = inside.filter((n) => n.section === nearest.section).map((n) => n.index);
+    const [from, to] = [Math.min(...picked), Math.max(...picked)];
+    // 从后往前拖时焦点在前面：接着按 Shift+方向键，动的是刚拖到的那一头
+    next = nearest.index - from <= to - nearest.index
+      ? { section: nearest.section, anchor: from, focus: to } : { section: nearest.section, anchor: to, focus: from };
+  }
+  if (JSON.stringify(next) === JSON.stringify(edSelection)) return;
+  edSelection = next;
+  edRenderSelection({ reveal: false });
+}
+
+/** Follows the pointer; past the top or bottom edge the score scrolls along. */
+function edLassoFrame() {
+  if (!edLasso || !edLasso.box) return;
+  if (edDrawnIsBehind()) { edEndLasso(); return; }
+  const c = $('ed-gr-container');
+  const view = c.getBoundingClientRect();
+  const { clientX, clientY } = edLasso;
+  const over = clientY < view.top ? clientY - view.top : Math.max(0, clientY - view.bottom);
+  if (over) c.scrollTop += Math.max(-24, Math.min(24, over / 3));
+  Object.assign(edLasso, edScorePoint(clientX, clientY));
+  edDrawLasso();
+  edSelectByLasso();
+  requestAnimationFrame(edLassoFrame);
+}
+
+function edEndLasso() {
+  if (edLasso && edLasso.box) edLasso.box.remove();
+  edLasso = null;
+}
+
+$('ed-gr-container').addEventListener('pointerdown', (e) => {
+  edEndLasso();
+  edLassoJustEnded = false;
+  const c = $('ed-gr-container');
+  const at = edScorePoint(e.clientX, e.clientY);
+  // 滚动条上按下也会到这里；触摸拖动是滚屏；录入模式下没有选区；Shift+点击是扩选
+  const onBar = at.x - c.scrollLeft >= c.clientWidth || at.y - c.scrollTop >= c.clientHeight;
+  if (e.button !== 0 || e.pointerType !== 'mouse' || e.shiftKey || edInputMode || onBar || edDrawnIsBehind()) return;
+  edLasso = { x0: at.x, y0: at.y, clientX: e.clientX, clientY: e.clientY, box: null };
+});
+window.addEventListener('pointermove', (e) => {
+  if (!edLasso) return;
+  if (!(e.buttons & 1)) { edEndLasso(); return; }   // 在窗口外松开的
+  Object.assign(edLasso, { clientX: e.clientX, clientY: e.clientY });
+  if (edLasso.box) return;
+  const at = edScorePoint(e.clientX, e.clientY);
+  if (Math.hypot(at.x - edLasso.x0, at.y - edLasso.y0) < ED_LASSO_START) return;
+  edClosePopovers();   // 拖动之后没有 click，浮层等不到关它的那一下
+  edLasso.notes = edNotePlaces();
+  edLasso.box = document.createElement('div');
+  edLasso.box.className = 'ed-lasso';
+  document.body.append(edLasso.box);
+  edLassoFrame();
+});
+window.addEventListener('pointerup', (e) => {
+  if (edLasso && edLasso.box) {
+    Object.assign(edLasso, { clientX: e.clientX, clientY: e.clientY }, edScorePoint(e.clientX, e.clientY));
+    edSelectByLasso();
+    edPlayElsewhere = true;
+    edLassoJustEnded = true;   // 紧跟着的那次 click 是拖动的尾巴，不是点击
+    setTimeout(() => { edLassoJustEnded = false; }, 0);
+  }
+  edEndLasso();
+});
+window.addEventListener('pointercancel', edEndLasso);
+document.addEventListener('click', (e) => {
+  if (edLassoJustEnded) { edLassoJustEnded = false; e.stopPropagation(); }
+}, true);
+
+// 双击一格（音符、休止、横线都行）：从那里开始录入
+$('ed-gr-container').addEventListener('dblclick', (e) => {
+  if (edDrawnIsBehind() || e.target.closest('[data-header], [data-signature], [data-lyric-at], [data-dynamic]')) return;
+  const at = edSlotRefAt(e.target);
+  if (at) edSetInputMode(true, at);
+});
+
 // ── 键盘编辑（阶段5.3b）──────────────────────────────────────────────────────
 // 一次按键 → 一条语义命令 → 命令栈（阶段5.1）改常驻模型 → 模型过桥序列化
 // （阶段5.3a）→ 回来的文本灌进 textarea、回来的 renders 直接重画。
@@ -1116,11 +1284,13 @@ function edReselect(ref, fallbackIndex, lastRef) {
   }
   edSelection = { section: ref.section, anchor: index, focus };
   edRenderSelection();
+  edPlayElsewhere = true;
 }
 
 /** 把当前模型送去序列化，并用返回结果刷新两个视图。 */
 function edPushModel(...args) {
   edPushesOut += 1;
+  edEndLasso();   // 框选认的是旧画面上的音
   const push = edSendModel(...args).finally(() => { edPushesOut -= 1; });
   edPushing = Promise.allSettled([edPushing, push]);
   return push;
@@ -1217,11 +1387,18 @@ async function edRunSelectionCommands(cmds, refs) {
 }
 
 async function edUndoRedo(redo) {
+  while (edPushesOut) await edPushing;   // 连按时一步一步来：上一步画完，选区的地址才对得上
   if (!edDoc || !edHistory) return;
   const keepRef = edFocusedRef();
+  const kept = edModelNote(keepRef);
   const fallbackIndex = edSelection ? edSelection.focus : 0;
   if (!(redo ? edHistory.redo() : edHistory.undo())) return;
-  await edPushModel(keepRef, fallbackIndex);
+  // 选区回到那一步之前的样子（#15）。那时什么也没选，就留着现在选的音——只要它还在谱里
+  const mark = edInputMode ? null : edHistory.restored;
+  if (mark) { await edPushModel(mark.anchor, fallbackIndex, mark.focus); return; }
+  const still = kept && allRefs(edDoc).find((ref) => getNote(edDoc, ref) === kept);
+  if (!still) edSelection = null;
+  await edPushModel(still || null, fallbackIndex);
 }
 
 /** The command an editing action (an id of shortcuts.js) means for one note, or null when it means nothing there. */
@@ -1443,6 +1620,7 @@ function edNormalizeCursor() {
 }
 
 function edMoveCursor(delta) {
+  edPlayElsewhere = true;
   if (!edCursor || !edDoc) return;
   const section = edDoc.sections[edCursor.section];
   if (!section) return;
@@ -1457,11 +1635,12 @@ function edMoveCursor(delta) {
   edRenderCursor();
 }
 
-function edSetInputMode(on) {
+/** *at*: the slot to start entering from; the selected note when left out. */
+function edSetInputMode(on, at = null) {
   edInputMode = !!on;
   if (edInputMode) {
     // 进入录入模式：从当前选中的音符起录；没有选中就从谱头起。
-    const ref = edFocusedRef();
+    const ref = at || edFocusedRef();
     edCursor = ref
       ? { section: ref.section, measure: ref.measure, index: ref.index }
       : { section: 0, measure: 0, index: 0 };
@@ -2118,6 +2297,7 @@ const ED_ACTIONS = {
   'delete-measure': (e) => edDeleteMeasure(e.at),
   copy: () => edCopySelection(),
   paste: (e) => edPasteClipboard(e.at),
+  play: (e) => ($('ed-gr-play').disabled ? false : void (e.repeat || $('ed-gr-play').click())),
   undo: () => edUndoRedo(false),
   redo: () => edUndoRedo(true),
   save: () => { edSave(); },
@@ -2344,7 +2524,7 @@ $('ed-gr-play').addEventListener('click', async () => {
   // unhandled rejection，用户只看到按钮没反应。
   try {
     if (jianpuPlayer.isPlaying) jianpuPlayer.pause();
-    else await jianpuPlayer.play();
+    else { edSeekToSelection(); await jianpuPlayer.play(); }
   } catch (e) {
     toast(t('w.ed.play_failed', { e: String(e) }));
   }
@@ -2413,6 +2593,9 @@ export function edApplyLoad(r) {
   edLossyAcked = false;
   edClosePopovers();
   edCloseMenu();
+  edEndLasso();
+  jianpuPlayer.load([]);        // 新文件画出来才有得播；解析失败时不能还放着上一份
+  edSyncTransport();
   edDoc = null;                 // 换文件：旧模型与它的撤销历史一并作废
   edHistory = null;
   edSyncHeaderForm();

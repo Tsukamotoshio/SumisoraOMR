@@ -434,6 +434,7 @@ WEBUI_STRINGS: dict[str, dict[str, str]] = {
     "w.ed.key.delete_measure": {"zh": "删除当前小节", "en": "Delete this measure"},
     "w.ed.key.copy": {"zh": "复制选中的音符（正好是整小节时按小节复制）", "en": "Copy the selected notes (whole measures as measures)"},
     "w.ed.key.paste": {"zh": "粘贴到选中的音符或光标处", "en": "Paste at the selected note or the cursor"},
+    "w.ed.key.play": {"zh": "播放（从选中的音符，录入时从光标所在小节），再按暂停", "en": "Play from the selected note, or the cursor's measure in note input; again to pause"},
     "w.ed.key.undo": {"zh": "撤销", "en": "Undo"},
     "w.ed.key.redo": {"zh": "重做", "en": "Redo"},
     "w.ed.key.save": {"zh": "保存", "en": "Save"},

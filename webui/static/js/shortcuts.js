@@ -45,6 +45,7 @@ export const SHORTCUTS = [
   { id: 'copy', group: 'measure', ctrl: true, keys: ['c'], show: 'Ctrl+C', label: 'w.ed.key.copy' },
   { id: 'paste', group: 'measure', ctrl: true, keys: ['v'], show: 'Ctrl+V', label: 'w.ed.key.paste' },
 
+  { id: 'play', group: 'general', keys: [' '], show: 'Space', label: 'w.ed.key.play' },
   { id: 'undo', group: 'general', ctrl: true, shift: false, keys: ['z'], show: 'Ctrl+Z', label: 'w.ed.key.undo' },
   { id: 'redo', group: 'general', ctrl: true, keys: ['y'], show: 'Ctrl+Y', label: 'w.ed.key.redo' },
   { id: 'redo', group: 'general', ctrl: true, shift: true, keys: ['z'], show: 'Ctrl+Shift+Z', label: 'w.ed.key.redo' },

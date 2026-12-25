@@ -540,9 +540,16 @@ export function applyCommand(doc, cmd) {
 // 两个栈里存的都是**命令**，且都靠同一条性质运转：applyCommand() 总是返回一条
 // 精确的逆命令，所以"逆的逆"就是原改动本身。撤销/重做因此不需要额外记住原始
 // 命令，只要把 apply 吐回来的东西压到另一个栈上即可，两个方向对称。
+//
+// 每一组还带着一个**标记**（阶段 8.6）：动手前的选区。撤销时交还给调用方，同时记下此刻的
+// 标记给重做用。历史本身不看它的内容。
 export class EditHistory {
-  constructor(doc) {
+  /** *mark* returns what to hand back (`restored`) when the state it was taken in comes back. */
+  constructor(doc, mark = () => null) {
     this.doc = doc;
+    this._mark = mark;
+    /** The mark of the state the last undo or redo went to. */
+    this.restored = null;
     // 两个栈里存的都是**命令数组**，不是单条命令。一次语义操作可能由好几条
     // 原始命令组成（比如"插入一个音符并从后面吃掉同样的时值"要先删/缩后插），
     // 而 B5③ 要求撤销的粒度是**一次语义操作**而不是一次原始命令——用户按一次
@@ -567,6 +574,7 @@ export class EditHistory {
   doGroup(cmds) {
     if (!Array.isArray(cmds) || !cmds.length) return false;
     const inverses = [];
+    const mark = this._mark();
     for (const cmd of cmds) {
       const inverse = applyCommand(this.doc, cmd);
       if (!inverse) {
@@ -575,7 +583,7 @@ export class EditHistory {
       }
       inverses.push(inverse);
     }
-    this._undo.push(inverses);
+    this._undo.push({ cmds: inverses, mark });
     // 撤销之后又做了新改动，原来的"未来"已经不成立了——保留它会让重做重放到
     // 一个不存在的分支上。这是编辑器的通用语义。
     this._redo.length = 0;
@@ -592,15 +600,18 @@ export class EditHistory {
    * 自然要从最后一步开始。两个方向完全对称，所以共用一个实现。
    */
   _step(from, to) {
-    const group = from.pop();
-    if (!group) return false;      // 空栈时是安全的 no-op，不抛异常
+    const entry = from.pop();
+    if (!entry) return false;      // 空栈时是安全的 no-op，不抛异常
+    const group = entry.cmds;
+    const mark = this._mark();
     const inverses = [];
     for (let i = group.length - 1; i >= 0; i--) {
       const inverse = applyCommand(this.doc, group[i]);
       if (!inverse) return false;
       inverses.push(inverse);
     }
-    to.push(inverses);
+    to.push({ cmds: inverses, mark });
+    this.restored = entry.mark;
     return true;
   }
 
