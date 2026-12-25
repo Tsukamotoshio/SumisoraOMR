@@ -814,6 +814,7 @@ async function edRenderGraphical({ quiet = false } = {}) {
   const text = $('ed-text').value;
   const r = await api().editor_graphical_data(text);
   if (seq !== edGraphicalSeq) return;  // 已有更新的一次渲染在路上，丢弃本次结果
+  edParseProblem = r.ok ? '' : (r.message || r.error || '');
   if (!r.ok) {
     if (quiet && edGraphicalRendered) return;  // 实时重绘遇到临时错误：保留旧画面
     edGraphicalRendered = false;
@@ -1274,7 +1275,7 @@ const edLyricNotes = () => (edSectionNotes[edSelection.section] || []).map((n) =
 
 async function edOpenLyrics(verse = 1) {
   while (edPushesOut) await edPushing;   // 上一次编辑画完会重设选区，那时框里可能已经打了字
-  if (!edSelection || !edDoc || edDrawnIsBehind() || !await edConfirmFirstEdit() || !edSelection) return;
+  if (!edSelection || !edDoc || !await edConfirmFirstEdit() || !edSelection) return;
   edLyric = { verse, ref: null, touched: false };
   $('ed-lyric').classList.remove('hidden');
   edSetSelection(edSelection.section, Math.min(edSelection.anchor, edSelection.focus), false);
@@ -1459,6 +1460,15 @@ let edPushShown = 0;
 /** True while the drawn score is behind the model or the text: what is seen there may be something else by now. */
 const edDrawnIsBehind = () => edPushesOut > 0 || edDrawnText !== $('ed-text').value;
 
+let edParseProblem = '';   // 文本最近一次解析失败的原因
+
+/** Refuses a graphical edit, saying why, while the text holds something the model does not: the edit would write over it. */
+function edTextIsAhead() {
+  if (edPushesOut || edDrawnText === $('ed-text').value) return false;
+  toast(t('w.ed.text_ahead', { why: edParseProblem }), { severity: 'warning' });
+  return true;
+}
+
 /** The text to save or print: waits for a graphical edit still on its way into the text box. */
 async function edSettledText() {
   await edPushing;
@@ -1498,6 +1508,7 @@ async function edSendModel(keepRef, fallbackIndex, lastRef) {
  * 等到 edPushModel 再拦（那时命令已经施加，还得再撤回去）。
  */
 async function edConfirmFirstEdit() {
+  if (edTextIsAhead()) return false;
   if (!edLossy || edLossyAcked) return true;
   const parts = [];
   if (edLossy.comments) parts.push(t('w.ed.lossy_comments', { n: edLossy.comments }));
@@ -1550,7 +1561,7 @@ async function edRunSelectionCommands(cmds, refs) {
 
 async function edUndoRedo(redo) {
   while (edPushesOut) await edPushing;   // 连按时一步一步来：上一步画完，选区的地址才对得上
-  if (!edDoc || !edHistory) return;
+  if (!edDoc || !edHistory || edTextIsAhead()) return;
   const keepRef = edFocusedRef();
   const kept = edModelNote(keepRef);
   const fallbackIndex = edSelection ? edSelection.focus : 0;

@@ -340,6 +340,7 @@ WEBUI_STRINGS: dict[str, dict[str, str]] = {
     "w.ed.text_bar": {"zh": "简谱文本", "en": "Jianpu text"},
     "w.ed.text_toggle_tip": {"zh": "展开/收起文本栏", "en": "Expand or collapse the text bar"},
     "w.ed.graphical_placeholder": {"zh": "加载中…", "en": "Loading…"},
+    "w.ed.text_ahead": {"zh": "文本有改动还没画到谱面上，先改好文本再编辑谱面。{why}", "en": "The text has changes the score does not show yet. Fix the text before editing the score. {why}"},
     "w.ed.graphical_parse_error": {"zh": "第 {line} 行解析失败：{message}", "en": "Parse failed at line {line}: {message}"},
     "w.ed.graphical_failed": {"zh": "图形预览加载失败：{e}", "en": "Failed to load graphical preview: {e}"},
     "w.ed.play": {"zh": "播放", "en": "Play"},

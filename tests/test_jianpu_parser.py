@@ -306,3 +306,16 @@ def test_golden_fixtures_get_non_none_midi_for_real_notes():
                     checked_any_note = True
                     assert note.midi is not None, f'{path}: expected computed midi for {note.symbol!r}'
     assert checked_any_note, 'expected at least one real note across the golden fixture set'
+
+
+@pytest.mark.parametrize('change', ['1=D', '4=80'])
+@pytest.mark.parametrize('join', ['', 'NextPart\n'])
+def test_a_key_or_tempo_change_after_the_music_starts_is_refused(change, join):
+    # Taken silently, the later one became the whole score's on the next graphical edit.
+    with pytest.raises(JianpuParseError):
+        parse_jianpu_ly_text(f'1=C\n4=120\n4/4\n1 2 3 4 |\n{join}{change}\n4/4\n1 2 3 4 |\n')
+
+
+def test_the_same_key_and_tempo_may_be_written_again():
+    doc = parse_jianpu_ly_text('1=C\n4=120\n4/4\n1 2 3 4 |\nNextPart\n1=C\n4=120\n4/4\n1 2 3 4 |\n')
+    assert (doc.key_header, doc.tempo, len(doc.sections)) == ('1=C', 120, 2)

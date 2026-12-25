@@ -41,6 +41,9 @@ Rejected, each confirmed by rendering rather than by reading a warning:
 * anything outside the whitelist, including a wrong case (``\\PP``) -- a
   LilyPond error.
 
+A key or tempo that changes once the music has started is refused too: the model
+holds one of each.
+
 An *unfinished* hairpin is accepted although LilyPond drops it: it is
 representable, and it is the normal state of a line someone is still typing.
 The real-time linter is what warns about it.
@@ -284,6 +287,12 @@ def parse_jianpu_ly_text(body: str) -> JianpuDoc:
             current_section.measures.append(current_measure)
         current_measure = []
 
+    def reject_change_after_music(word: _Word, changes: bool) -> None:
+        """The model has one key and one tempo: taking a later one would rewrite the whole score to it."""
+        if changes and (current_measure or any(section.measures for section in sections)):
+            raise JianpuParseError('图形编辑还不支持中途或分声部换调、换速，请在文本里修改',
+                                   word.line, word.col, word.text)
+
     def reject_unclosed_repeats(at: _Word | None) -> None:
         """A repeat left open at a section boundary or at the end of the file.
 
@@ -388,10 +397,12 @@ def parse_jianpu_ly_text(body: str) -> JianpuDoc:
             continue
         m = _KEY_RE.match(text)
         if m:
+            reject_change_after_music(word, text != key_header)
             key_header = text
             continue
         m = _TEMPO_RE.match(text)
         if m:
+            reject_change_after_music(word, int(m.group(1)) != tempo)
             tempo = int(m.group(1))
             continue
         m = _TIMESIG_RE.match(text)

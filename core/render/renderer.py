@@ -79,62 +79,6 @@ def render_midi_from_musicxml(mxl_path: Path, midi_path: Path) -> bool:
     return render_midi_from_score(score, midi_path)
 
 
-def build_score_from_jianpu_measures(
-    measures: list[list[JianpuNote]],
-    time_signature: str = '4/4',
-    source_score=None,
-):
-    """Reconstruct a music21 Score from extracted jianpu note measures for MIDI export.
-
-    Uses the MIDI pitch stored in each JianpuNote so the exported MIDI exactly
-    matches the notes rendered in the jianpu PDF (monophonic melody from part 0,
-    polyphony collapsed to top note).  Tempo is copied from *source_score* when
-    supplied so the playback speed matches the original score.
-    """
-    from music21 import meter as m21meter, note as m21note, stream as m21stream, tempo as m21tempo
-
-    s = m21stream.Score()
-    p = m21stream.Part()
-    p.append(m21meter.TimeSignature(time_signature))  # type: ignore[attr-defined]
-
-    # Copy the first MetronomeMark from the source score so MIDI tempo matches.
-    if source_score is not None:
-        try:
-            tempos = list(source_score.flatten().getElementsByClass(m21tempo.MetronomeMark))
-            if tempos:
-                p.append(tempos[0])
-        except Exception:
-            pass
-
-    for measure_notes in measures:
-        m = m21stream.Measure()
-        for jn in measure_notes:
-            if jn.is_rest or jn.midi is None:
-                r = m21note.Rest()
-                r.duration.quarterLength = jn.duration
-                m.append(r)
-            else:
-                n = m21note.Note()
-                n.pitch.midi = jn.midi
-                n.duration.quarterLength = jn.duration
-                m.append(n)
-        p.append(m)
-
-    s.append(p)
-    return s
-
-
-def load_score_from_midi(midi_path: Path):
-    """Rebuild a music21 score from a MIDI file."""
-    try:
-        rebuilt_score = converter.parse(str(midi_path))
-        log_message(f'已从 MIDI 重建乐谱: {midi_path.name}')
-        return rebuilt_score
-    except Exception as exc:
-        log_message(f'读取 MIDI 失败: {midi_path.name}，原因: {exc}', logging.WARNING)
-        return None
-
-
 def apply_score_title(score, title: str) -> None:
     """Embed a title into the music21 score metadata."""
     if not title:

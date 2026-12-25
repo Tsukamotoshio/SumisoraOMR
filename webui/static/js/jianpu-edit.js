@@ -109,13 +109,6 @@ export function getNote(doc, ref) {
 
 /**
  * 全谱所有音符地址，按演奏顺序。
- *
- * 光标前进/后退直接建在这个列表上，而不是就地做三层下标的加减：后者要同时照顾
- * 跨小节、跨分段、空小节、首尾越界四种情况，条件分支交织起来极易写错（第一版
- * 的 `prevRef` 就是在"索引减到负数"时错误地退回本小节末尾而不是上一小节，从谱
- * 首往前走会绕回自己）。列表法把这些情况全部化归成"在一维数组里挪一格"，正确
- * 性一眼可见。光标移动是按键触发、不是每帧调用，几百个音符的谱子这点开销可以
- * 忽略——这里换取的清晰度远比省下的微秒值钱。
  */
 export function allRefs(doc) {
   const out = [];
@@ -125,22 +118,6 @@ export function allRefs(doc) {
     });
   });
   return out;
-}
-
-/** 下一个音符的地址，跨小节、跨分段；谱尾返回 null。 */
-export function nextRef(doc, ref) {
-  if (!doc || !ref) return null;
-  const refs = allRefs(doc);
-  const i = refs.findIndex((r) => refEquals(r, ref));
-  return i >= 0 && i + 1 < refs.length ? refs[i + 1] : null;
-}
-
-/** 上一个音符的地址，跨小节、跨分段；谱首返回 null。 */
-export function prevRef(doc, ref) {
-  if (!doc || !ref) return null;
-  const refs = allRefs(doc);
-  const i = refs.findIndex((r) => refEquals(r, ref));
-  return i > 0 ? refs[i - 1] : null;
 }
 
 // ── 命令 ─────────────────────────────────────────────────────────────────────

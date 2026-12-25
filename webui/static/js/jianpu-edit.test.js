@@ -6,10 +6,10 @@ import assert from 'node:assert/strict';
 
 import {
   EditHistory, KEY_TONICS, applyCommand, barQuarterLength, blankMeasureNotes,
-  extractFragment, formatKeyHeader, getNote, insertConsumingCommands, nextRef,
+  extractFragment, formatKeyHeader, getNote, insertConsumingCommands,
   TIME_SIG_DENOMINATORS, blankSection, formatTimeSig, insertSectionCommands,
   noteRef, orderBatch, parseKeyHeader,
-  parseTimeSig, pasteMeasuresCommands, pasteNotesCommands, prevRef, refEquals,
+  parseTimeSig, pasteMeasuresCommands, pasteNotesCommands, refEquals,
   heldNoteIndex, selectionSpan, steppedDuration,
 } from './jianpu-edit.js';
 
@@ -59,32 +59,6 @@ test('refEquals compares all three coordinates', () => {
   assert.ok(!refEquals(noteRef(1, 2, 3), noteRef(1, 2, 4)));
   assert.ok(!refEquals(noteRef(1, 2, 3), null));
   assert.ok(refEquals(null, null));
-});
-
-test('nextRef walks within a measure, across measures, and across sections', () => {
-  const doc = makeDoc();
-  assert.deepEqual(nextRef(doc, noteRef(0, 0, 0)), noteRef(0, 0, 1), 'within a measure');
-  assert.deepEqual(nextRef(doc, noteRef(0, 0, 1)), noteRef(0, 1, 0), 'into the next measure');
-  assert.deepEqual(nextRef(doc, noteRef(0, 1, 2)), noteRef(1, 0, 0), 'into the next section');
-});
-
-test('prevRef walks back across measures and sections', () => {
-  const doc = makeDoc();
-  assert.deepEqual(prevRef(doc, noteRef(0, 0, 1)), noteRef(0, 0, 0), 'within a measure');
-  assert.deepEqual(prevRef(doc, noteRef(0, 1, 0)), noteRef(0, 0, 1), 'back a measure');
-  assert.deepEqual(prevRef(doc, noteRef(1, 0, 0)), noteRef(0, 1, 2), 'back a section');
-});
-
-test('nextRef/prevRef return null at the very end/start of the score', () => {
-  const doc = makeDoc();
-  assert.equal(nextRef(doc, noteRef(1, 0, 1)), null, 'past the last note');
-  assert.equal(prevRef(doc, noteRef(0, 0, 0)), null, 'before the first note');
-});
-
-test('nextRef skips over empty measures rather than stopping in them', () => {
-  const doc = makeDoc();
-  doc.sections[0].measures.splice(1, 0, []);   // an empty measure in the middle
-  assert.deepEqual(nextRef(doc, noteRef(0, 0, 1)), noteRef(0, 2, 0));
 });
 
 // ── each command: do -> undo restores the document exactly ───────────────────
