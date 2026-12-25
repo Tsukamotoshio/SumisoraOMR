@@ -37,8 +37,7 @@ class TestMetaCommentRoundTrip:
         assert meta_lines[0].startswith('#')
 
     def test_no_meta_line_when_both_empty(self):
-        # The three degraded-fallback render paths (strict-timing / reportlab /
-        # markup) have no real voice-group or repeat data to offer; asserting
+        # The degraded-fallback render paths (strict-timing / reportlab) have no real voice-group or repeat data to offer; asserting
         # nothing here keeps those files from carrying a misleading empty stub.
         header = _build_editor_header('T', [], {})
         assert 'jianpu_meta' not in header

@@ -845,8 +845,8 @@ def _inject_metadata_to_lilypond(ly_path: Path, mxl_path: Path) -> tuple[str, st
         if raw_composer.lower() in _GENERIC:
             raw_composer = ''
 
-        # ASCII-only composer for the header block (font block will handle CJK
-        # in the markup; the header composer is only a fallback).
+        # ASCII-only composer for the header block (the \markup title
+        # carries the CJK text; the header composer is only a fallback).
         composer_ascii = _ascii_only(raw_composer)
 
         def _esc(s: str) -> str:
@@ -875,17 +875,16 @@ def _inject_metadata_to_lilypond(ly_path: Path, mxl_path: Path) -> tuple[str, st
 
 
 def _apply_title_markup_to_staff_ly(ly_path: Path, raw_title: str, raw_composer: str = '') -> None:
-    """Inject a CJK-capable font block and \\markup title into a staff .ly file.
+    """Inject a \\markup title into a staff .ly file.
 
     Mirrors the title-injection logic in sanitize_generated_lilypond_file() for
     musicxml2ly-generated staff files: inserts a LilyPond \\markup block (with
-    the bundled CJK font) before the first \\score {}, so both CJK and ASCII
+    the font of resolve_lilypond_font_name()) before the first \\score {}, so both CJK and ASCII
     titles render correctly without any post-render overlay.
     """
     try:
-        from .renderer import ensure_lilypond_font_block, build_lilypond_title_markup
+        from .renderer import build_lilypond_title_markup
         text = ly_path.read_text(encoding='utf-8', errors='ignore')
-        text = ensure_lilypond_font_block(text)
         title_markup = build_lilypond_title_markup(raw_title, raw_composer)
         if (
             title_markup
@@ -1067,9 +1066,9 @@ def render_musicxml_staff_pdf(mxl_path: Path, out_dir: Path) -> Optional[Path]:
     # Step 3: Append title/composer from MusicXML metadata.
     raw_title, raw_composer = _inject_metadata_to_lilypond(ly_path, mxl_path)
 
-    # Step 3b: Inject font block + \markup title block — same approach as the
+    # Step 3b: Inject the \markup title block — same approach as the
     # jianpu rendering pipeline.  This handles both CJK and ASCII titles via
-    # the bundled NotoSansSC font, replacing the previous ReportLab overlay hack.
+    # the font of resolve_lilypond_font_name().
     _apply_title_markup_to_staff_ly(ly_path, raw_title, raw_composer)
 
     # Step 4: LilyPond → PDF（使用已有的 render_lilypond_pdf）

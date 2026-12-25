@@ -4,7 +4,6 @@ import json
 import logging
 import re
 import shutil
-import textwrap
 from pathlib import Path
 from typing import Optional, cast
 
@@ -19,7 +18,6 @@ from ..config import (
 from ..notation.jianpu import (
     build_jianpu_ly_text,
     choose_measures_per_line,
-    format_jianpu_note_text,
     get_duration_render,
 )
 from .drawn_pdf import render_drawn_pdf
@@ -145,9 +143,8 @@ def create_pdf(
     measures: list[list[JianpuNote]],
     header_lines: list[str],
     font_name: str,
-    lyrics_lines: Optional[list[str]] = None,
 ) -> None:
-    """Render the jianpu score to a PDF using reportlab, supporting lyrics and multi-page output."""
+    """Render the jianpu score to a PDF using reportlab, over as many pages as it takes."""
     page_width, page_height = A4
     c = canvas.Canvas(str(pdf_path), pagesize=A4)
 
@@ -165,13 +162,10 @@ def create_pdf(
     y = draw_page_header(page_height - 50)
     measures_per_line = choose_measures_per_line(measures)
     measure_width = (page_width - 100) / measures_per_line
-    lyric_index = 0
-    normalized_lyrics = [line for line in (lyrics_lines or []) if line.strip()]
 
     for i in range(0, len(measures), measures_per_line):
         line_measures = measures[i:i + measures_per_line]
-        needed_height = 78 + (28 if lyric_index < len(normalized_lyrics) else 0)
-        if y < 60 + needed_height:
+        if y < 138:
             c.showPage()
             y = draw_page_header(page_height - 50)
 
@@ -179,37 +173,7 @@ def create_pdf(
         for measure in line_measures:
             draw_jianpu_measure(c, x, y, measure, measure_width, font_name)
             x += measure_width
-        y -= 58
-
-        if lyric_index < len(normalized_lyrics):
-            c.setFont(font_name, 9)
-            lyric_line = normalized_lyrics[lyric_index]
-            lyric_index += 1
-            wrapped = textwrap.wrap(lyric_line, width=72) or ['']
-            for idx, wrapped_line in enumerate(wrapped[:2]):
-                prefix = '歌词: ' if idx == 0 else '      '
-                c.drawString(55, y, prefix + wrapped_line)
-                y -= 12
-            y -= 6
-        else:
-            y -= 10
-
-    if lyric_index < len(normalized_lyrics):
-        if y < 140:
-            c.showPage()
-            y = draw_page_header(page_height - 50)
-        c.setFont(font_name, 12)
-        c.drawString(50, y, '剩余歌词参考:')
-        y -= 18
-        c.setFont(font_name, 10)
-        for lyric_line in normalized_lyrics[lyric_index:]:
-            for wrapped_line in textwrap.wrap(lyric_line, width=60) or ['']:
-                if y < 60:
-                    c.showPage()
-                    y = draw_page_header(page_height - 50)
-                    c.setFont(font_name, 10)
-                c.drawString(50, y, wrapped_line)
-                y -= 14
+        y -= 68
 
     c.save()
 
@@ -217,36 +181,6 @@ def create_pdf(
 def escape_lilypond_text(text: str) -> str:
     """Escape backslashes and double quotes for LilyPond string literals."""
     return text.replace('\\', '\\\\').replace('"', '\\"')
-
-
-def build_lilypond_font_block() -> str:
-    """Build a LilyPond `#(define fonts ...)` block mapping all font families to the detected CJK font."""
-    font_name = resolve_lilypond_font_name()
-    if not font_name:
-        return ''
-
-    escaped_font_name = escape_lilypond_text(font_name)
-    return (
-        '#(define fonts\n'
-        '  (set-global-fonts\n'
-        '   #:music "emmentaler"\n'
-        '   #:brace "emmentaler"\n'
-        f'   #:roman "{escaped_font_name}"\n'
-        f'   #:sans "{escaped_font_name}"\n'
-        f'   #:typewriter "{escaped_font_name}"))\n'
-    )
-
-
-def ensure_lilypond_font_block(text: str) -> str:
-    """Insert the font block after \\version (or at the top) if not already present."""
-    font_block = build_lilypond_font_block()
-    if not font_block or '#(define fonts' in text:
-        return text
-
-    if text.startswith('\\version'):
-        first_line, separator, remainder = text.partition('\n')
-        return first_line + separator + font_block + remainder
-    return font_block + text
 
 
 _CJK_TEXT_RE = re.compile(r'[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]')
@@ -294,93 +228,6 @@ def build_lilypond_title_markup(title: str, composer: str = '') -> str:
         '  }\n'
         '}\n'
     )
-
-
-def build_lilypond_lyrics_markup(lyrics_lines: Optional[list[str]]) -> str:
-    """Build a LilyPond \\markup block that displays lyrics below the score."""
-    if not lyrics_lines:
-        return ''
-
-    lilypond_font_name = resolve_lilypond_font_name() or 'Sans'
-    safe_font_name = escape_lilypond_text(lilypond_font_name)
-    body_lines = '\n'.join(
-        f'    \\line {{ "{escape_lilypond_text(line)}" }}' for line in lyrics_lines[:20] if line.strip()
-    )
-    if not body_lines:
-        return ''
-
-    return (
-        '\\markup {\n'
-        f'  \\override #\'(font-name . "{safe_font_name}")\n'
-        '  \\override #\'(baseline-skip . 4.6)\n'
-        '  \\column {\n'
-        '    \\vspace #0.6\n'
-        '    \\line { \\bold "歌词参考" }\n'
-        f'{body_lines}\n'
-        '    \\vspace #1.2\n'
-        '  }\n'
-        '}\n'
-    )
-
-
-def render_lilypond_markup_pdf(
-    output_pdf_path: Path,
-    title: str,
-    measures: list[list[JianpuNote]],
-    header_lines: list[str],
-    temp_dir: Path,
-    lyrics_lines: Optional[list[str]] = None,
-) -> bool:
-    """Generate a jianpu PDF using LilyPond plain-text markup mode; fallback when direct PDF fails."""
-    ly_path = temp_dir / f'{output_pdf_path.stem}.direct.ly'
-    line_texts = [line for line in header_lines if line.strip()]
-    measures_per_line = choose_measures_per_line(measures)
-    for i in range(0, len(measures), measures_per_line):
-        line_measures = measures[i:i + measures_per_line]
-        measure_texts = [' '.join(format_jianpu_note_text(note) for note in measure) for measure in line_measures]
-        line_texts.append(' | '.join(measure_texts) + ' |')
-
-    if lyrics_lines:
-        line_texts.append('')
-        line_texts.append('歌词参考:')
-        line_texts.extend(lyrics_lines[:20])
-
-    markup_lines = '\n'.join(f'      \\line {{ "{escape_lilypond_text(line)}" }}' for line in line_texts)
-    lilypond_font_name = resolve_lilypond_font_name() or 'Courier New'
-    ly_content = f'''\\version "2.24.4"
-{build_lilypond_font_block()}\\paper {{
-  #(set-paper-size "a4")
-  indent = 0
-  print-page-number = ##f
-  top-margin = 18\\mm
-  bottom-margin = 12\\mm
-  left-margin = 12\\mm
-  right-margin = 12\\mm
-}}
-\\header {{
-  tagline = ##f
-}}
-\\markup {{
-  \\override #'(baseline-skip . 8)
-  \\override #'(font-name . "{escape_lilypond_text(lilypond_font_name)}")
-  \\column {{
-    \\fill-line {{ \\fontsize #3 \\bold "{escape_lilypond_text(title)}" }}
-    \\vspace #2.5
-{markup_lines}
-  }}
-}}
-'''
-    try:
-        ly_path.write_text(ly_content, encoding='utf-8')
-        pdf_path = render_lilypond_pdf(ly_path)
-        if pdf_path is not None and pdf_path.exists():
-            if str(pdf_path.resolve()) != str(output_pdf_path.resolve()):
-                shutil.copy(pdf_path, output_pdf_path)
-            log_message(f'已通过 LilyPond 文字版简谱生成 PDF: {output_pdf_path.name}')
-            return True
-    except OSError as exc:
-        log_message(f'LilyPond 文字版简谱生成失败: {exc}', logging.WARNING)
-    return False
 
 
 def _ensure_tagline_suppressed(text: str) -> str:
@@ -450,12 +297,11 @@ def _extract_lyric_contexts(text: str, after: int) -> str:
 def sanitize_generated_lilypond_file(
     ly_path: Path,
     preferred_title: str,
-    lyrics_lines: Optional[list[str]] = None,
     composer: str = '',
 ) -> None:
     """
     Post-process a jianpu-ly .ly file: set title, strip 5-line staves,
-    insert title/lyrics markup, configure fonts, and suppress the tagline.
+    insert title markup, configure CJK fonts, and suppress the tagline.
     """
     if not ly_path.exists():
         return
@@ -470,7 +316,6 @@ def sanitize_generated_lilypond_file(
             composer = _cm.group(1).strip()
 
     title_markup = build_lilypond_title_markup(preferred_title, composer)
-    lyrics_markup = build_lilypond_lyrics_markup(lyrics_lines)
 
     # Convert deprecated #'property syntax to dot notation (LilyPond 2.24+)
     text = _fix_deprecated_override_syntax(text)
@@ -493,10 +338,9 @@ def sanitize_generated_lilypond_file(
                 + _extract_lyric_contexts(text, match.end())
                 + '\n>>\n\\header{\n  title=""\n  composer=""\n  instrument=""\n  tagline=##f\n}\n\\layout{}\n}\n'
             )
-            extra_markup = title_markup + lyrics_markup
-            if extra_markup and '\\score {' in rebuilt and '\\fill-line { \\fontsize #3 \\bold' not in rebuilt.split('\\score {', 1)[0]:
-                rebuilt = rebuilt.replace('\\score {', extra_markup + '\\score {', 1)
-            ly_path.write_text(_ensure_tagline_suppressed(ensure_embeddable_cjk_fonts(ensure_lilypond_font_block(rebuilt))), encoding='utf-8')
+            if title_markup and '\\score {' in rebuilt and '\\fill-line { \\fontsize #3 \\bold' not in rebuilt.split('\\score {', 1)[0]:
+                rebuilt = rebuilt.replace('\\score {', title_markup + '\\score {', 1)
+            ly_path.write_text(_ensure_tagline_suppressed(ensure_embeddable_cjk_fonts(rebuilt)), encoding='utf-8')
             return
 
     text = text.replace('WithStaff NextPart', 'NextPart')
@@ -508,10 +352,9 @@ def sanitize_generated_lilypond_file(
         text = text.replace('\\paper {', f'{_header_clear}\n\\paper {{', 1)
     else:
         text = f'{_header_clear}\n' + text
-    extra_markup = title_markup + lyrics_markup
-    if extra_markup and '\\score {' in text and '\\fill-line { \\fontsize #3 \\bold' not in text.split('\\score {', 1)[0]:
-        text = text.replace('\\score {', extra_markup + '\\score {', 1)
-    ly_path.write_text(_ensure_tagline_suppressed(ensure_embeddable_cjk_fonts(ensure_lilypond_font_block(text))), encoding='utf-8')
+    if title_markup and '\\score {' in text and '\\fill-line { \\fontsize #3 \\bold' not in text.split('\\score {', 1)[0]:
+        text = text.replace('\\score {', title_markup + '\\score {', 1)
+    ly_path.write_text(_ensure_tagline_suppressed(ensure_embeddable_cjk_fonts(text)), encoding='utf-8')
 
 
 def copy_generated_pdf(src: Path, output_pdf_path: Path) -> None:
@@ -531,14 +374,13 @@ def render_score_to_jianpu_pdf(
     temp_dir: Path,
     txt_path: Path,
     ly_path: Path,
-    lyrics_lines: Optional[list[str]] = None,
     composer: str = '',
     tempo: int = 0,
 ) -> tuple[bool, list[list[int]], dict[int, dict[str, bool]], list[dict]]:
     """
     Render a music21 score to jianpu PDF.
     Tries in order: standard jianpu-ly → strict-timing → the editor's drawing
-    printed by headless Edge → reportlab fallback → LilyPond markup fallback.
+    printed by headless Edge → reportlab fallback.
 
     Returns (ok, voice_groups, repeat_barlines, volta_brackets) — the last
     three are only ever non-empty on the standard jianpu-ly path (the only one
@@ -581,7 +423,7 @@ def render_score_to_jianpu_pdf(
 
     if render_jianpu_ly(txt_path, ly_path):
         log_message(f'已生成 jianpu-ly LilyPond 文件: {ly_path.name}')
-        sanitize_generated_lilypond_file(ly_path, title, lyrics_lines, composer=composer)
+        sanitize_generated_lilypond_file(ly_path, title, composer=composer)
         merge_polyphonic_jianpu_staves(ly_path, _voice_groups)
         inject_repeat_barlines_to_ly(ly_path, _repeat_barlines)
         inject_volta_brackets_to_ly(ly_path, _volta_brackets)
@@ -599,7 +441,7 @@ def render_score_to_jianpu_pdf(
     txt_path.write_text(strict_txt_content, encoding='utf-8')  # type: ignore[arg-type]
     if render_jianpu_ly(txt_path, ly_path):
         log_message(f'已通过严格拍号重建生成 jianpu-ly 文件: {ly_path.name}')
-        sanitize_generated_lilypond_file(ly_path, title, lyrics_lines, composer=composer)
+        sanitize_generated_lilypond_file(ly_path, title, composer=composer)
         pdf_path = render_lilypond_pdf(ly_path)
         if pdf_path is not None:
             copy_generated_pdf(pdf_path, output_pdf_path)
@@ -620,14 +462,11 @@ def render_score_to_jianpu_pdf(
 
     font_name = register_pdf_font()
     try:
-        create_pdf(output_pdf_path, title, measures, header_lines, font_name, lyrics_lines)
+        create_pdf(output_pdf_path, title, measures, header_lines, font_name)
         log_message(f'已生成备用简谱 PDF: {output_pdf_path.name}')
         return True, [], {}, []
     except Exception as exc:
-        log_message(f'图形化简谱回退失败，尝试文字版回退：{exc}', logging.WARNING)
-
-    if render_lilypond_markup_pdf(output_pdf_path, title, measures, header_lines, temp_dir, lyrics_lines):
-        return True, [], {}, []
+        log_message(f'备用简谱排版失败：{exc}', logging.WARNING)
 
     return False, [], {}, []
 
@@ -1021,8 +860,7 @@ def generate_jianpu_pdf_from_mxl(
 
         # Use the MXL-parsed score directly — preserves exact note durations and pitches
         # 歌词现在由 build_jianpu_ly_text 直接写进 jianpu-ly 文本的 L:/H: 行（见
-        # core/notation/jianpu/primitives.py:build_lyric_lines），不再走这里的
-        # lyrics_lines 参数——那是给已废弃的 \markup 歌词方案用的（见 B10.1）。
+        # core/notation/jianpu/primitives.py:build_lyric_lines）。
         log_message('当前转换链路: 乐谱文件(PDF/JPG/PNG) -> MXL/MusicXML -> 简谱 PDF')
         result, _voice_groups_out, _repeat_barlines_out, _volta_brackets_out = render_score_to_jianpu_pdf(
             source_score, title, output_pdf_path, temp_dir, txt_path, ly_path,
