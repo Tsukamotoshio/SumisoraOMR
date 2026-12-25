@@ -30,7 +30,6 @@ def test_slurs_survive_the_trip_through_the_editor(line):
 @pytest.mark.parametrize('line', [
     '1 ( 2 3 4 |',
     '1 ( 2 3 4 | NextPart 4/4 5 ) 6 7 1 |',
-    '1 ( 2 3 4 | 3/4 5 ) 6 7 |',
     '1 2 ) 3 4 |',
     '1 ( ) 2 3 4 |',
     '1 ( 2 ( 3 ) 4 ) |',

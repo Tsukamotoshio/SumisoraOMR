@@ -5,17 +5,19 @@ title=image_test4
 
 q6. ( d7 d1' ) 6 \staccatissimo \trill 0 | 6 ( - 5 ) | 5' ( 3' #1' ) | q2' ( q4' q3' q5' ) 4' \staccatissimo |
 4' ( 2' 7 ) | q1' ( q3' q2' q4' ) 3' \staccatissimo | q1' ( q4' ) 6' \staccatissimo 6' \staccatissimo | q6' ( q5' ) q5' ( q4' ) q4' ( q3' ) |
-q2'. ( d3' d4' ) 3' \staccatissimo 2' \staccatissimo \trill | 2' ( - 1' ) | 5' ( - q4' q#2' ) | #2' ( - q4' q5' ) |
-#5' \staccatissimo #5' \staccatissimo #5' \staccatissimo | #5' ( 5' ) 0 | 2' \staccatissimo 0 2' \staccatissimo | #2' \staccatissimo #2' ( 5' ) |
-5' ( 4' ) #2' \staccatissimo \trill | #2' ( - 2' ) | 2' - q5'. \staccatissimo s0 | #2' \staccatissimo 2' \staccatissimo 1' \staccatissimo |
-7 ( 2' ) q5'. \staccatissimo s0 | #2' \staccatissimo 2' \staccatissimo 1' \staccatissimo | 3[ q4' ( q5' q4' ) ] #5' \staccatissimo #5' \staccatissimo | 7 ( - 1' ) |
-3[ q2' ( q4' q2' ) ] 1' \staccatissimo 7 \trill | 7 ( - 1' ) |
+q2'. ( d3' d4' ) 3' \staccatissimo 2' \staccatissimo \trill | 2' ( - 1' ) |
+6=D
+3' ( - q2' q1' ) | 1' ( - q2' q3' ) | 4' \staccatissimo 4' \staccatissimo 4' \staccatissimo | 4' ( 3' ) 0 |
+7 \staccatissimo 0 7 \staccatissimo | 1' \staccatissimo 1' ( 3' ) | 3' ( 2' ) 1' \staccatissimo \trill | 1' ( - 7 ) |
+7 - q3'. \staccatissimo s0 | 1' \staccatissimo 7 \staccatissimo 6 \staccatissimo | b6 ( 7 ) q3'. \staccatissimo s0 | 1' \staccatissimo 7 \staccatissimo 6 \staccatissimo |
+3[ q2' ( q3' q2' ) ] 4' \staccatissimo 4' \staccatissimo | b6 ( - 6 ) | 3[ q7 ( q2' q7 ) ] 6 \staccatissimo b6 \trill | b6 ( - 6 ) |
 NextPart
 3/4
 q1. s3 #4 \staccatissimo \trill 0 | #4 - 5 | 0 5 3 | 4 \staccatissimo #1 \staccatissimo 2 \staccatissimo |
 0 4 2 | 3 \staccatissimo 5 \staccatissimo 1' \staccatissimo | q6 q1' 4' \staccatissimo 4' \staccatissimo | q4' q3' q3' q2' q2' q1' |
-q4. s6 1' \staccatissimo 7 \trill | 7 - 1' | #2' - q2' q1' | 1' - q2' q#2' |
-4' \staccatissimo 4' \staccatissimo 4' \staccatissimo | 4' 0 #2' | 0 7 \staccatissimo 0 | 1' \staccatissimo 1' #2' |
-#2' 2' 1' \staccatissimo \trill | 1' - 7 | q0 q5 q7 q2' q7 q5 | q1 q5 q2 q5 q#2 q5 |
-q2 q5 q7 q2' q7 q5 | q1 q5 q2 q5 q#2 q5 | #5 4 4 \staccatissimo | q4 q#5 q5 q4 #2 |
-4 \staccatissimo #2 \staccatissimo 2 \staccatissimo \trill | 2 - #2 |
+q4. s6 1' \staccatissimo 7 \trill | 7 - 1' |
+6=D
+1' - q7 q6 | 6 - q7 q1' | 2' \staccatissimo 2' \staccatissimo 2' \staccatissimo | 2' 0 1' |
+0 b6 \staccatissimo 0 | 6 \staccatissimo 6 1' | 1' 7 6 \staccatissimo \trill | 6 - b6 |
+q0 q3 qb6 q7 qb6 q3 | q6, q3 q7, q3 q1 q3 | q7, q3 qb6 q7 qb6 q3 | q6, q3 q7, q3 q1 q3 |
+4 2 2 \staccatissimo | q2 q4 q3 q2 1 | 2 \staccatissimo 1 \staccatissimo 7, \staccatissimo \trill | 7, - 1 |

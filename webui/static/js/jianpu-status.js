@@ -7,7 +7,7 @@
 //   joined   0-based measures a repeat cuts off in mid-bar; the next one carries the bar on
 //   pickup   the score opens with one: it is bar 0, as LilyPond counts
 //   offsets  how far into its bar a measure begins, in quarters, where that is not 0
-import { parseTimeSig } from './jianpu-edit.js';
+import { meterAt, parseTimeSig } from './jianpu-edit.js';
 import { quarters } from './jianpu-tuplets.js';
 
 /** The printed number of the bar a 0-based measure belongs to. */
@@ -24,7 +24,7 @@ export function measureOfBar(n, count, bars) {
 
 /** Where a slot begins: { bar, beat }, the beat counted from 1 in the time signature's unit (an eighth in 6/8). */
 export function positionOf(section, ref, bars = {}) {
-  const { den } = parseTimeSig(section.time_sig);
+  const { den } = parseTimeSig(meterAt(section, ref.measure));
   const before = (section.measures[ref.measure] || []).slice(0, ref.index);
   const at = before.reduce((sum, n) => sum + quarters(n), (bars.offsets || {})[ref.measure] || 0);
   return { bar: barNumber(ref.measure, bars), beat: Math.round(at * (den || 4) / 4 * 1000) / 1000 + 1 };

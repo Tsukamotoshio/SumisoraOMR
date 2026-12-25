@@ -180,14 +180,10 @@ class JianpuNote:
 
 @dataclass
 class JianpuSection:
-    """One segment of a jianpu-ly document: a ``NextPart``-delimited part, or
-    the stretch of one after a time signature change inside it (``opens_part``).
+    """One part of a jianpu-ly document: what stands between two ``NextPart``.
 
-    Only ``time_sig`` varies per section in real jianpu-ly output — title,
-    composer, key and tempo are whole-document properties that appear once
-    and apply uniformly across every section (verified against real
-    multi-voice files and the current serializer; see the 2026-08-05
-    correction in docs/jianpu-ly-syntax.md §1.6 and the fix-plan doc's B3).
+    ``time_sig`` is the meter it opens with; the key it opens with is the
+    document's. ``changes`` has those that come later.
     """
     time_sig: str
     measures: list[list[JianpuNote]] = field(default_factory=list)
@@ -204,15 +200,25 @@ class JianpuSection:
     # Both stay (6.2c): most repeats OMR recognises print no opening ``|:``,
     # which the body syntax cannot leave out.
     repeats: list[dict] = field(default_factory=list)
-    # Whether this section begins a part: the file's first section and every
-    # one after ``NextPart``. A time signature line *inside* a part also opens
-    # a section (the parser keeps one meter per section), but that one carries
-    # on the same part, so the editor does not lay it out as a part sounding
-    # with the others (V2g). The serializer does not read it yet: it writes
-    # ``NextPart`` before every section after the first, so such a meter change
-    # comes back from a graphical edit as a second voice (known, not yet fixed:
-    # writing it without ``NextPart`` needs the part's lyric lines merged too).
-    opens_part: bool = True
+    # The meters and keys that take over on the way (stage 7.4), pinned to
+    # measures like ``repeats``: ``{'at': 8, 'token': '3/4'}``, ``'1=D'``.
+    changes: list[dict] = field(default_factory=list)
+
+    def _in_force(self, first: str, is_key: bool) -> list[str]:
+        taking_over = {c['at']: c['token'] for c in self.changes if ('=' in c['token']) == is_key}
+        out: list[str] = []
+        for index in range(len(self.measures)):
+            first = taking_over.get(index, first)
+            out.append(first)
+        return out
+
+    def meters(self) -> list[str]:
+        """The time signature each measure is in."""
+        return self._in_force(self.time_sig, False)
+
+    def keys(self, key_header: str) -> list[str]:
+        """The key each measure is in, *key_header* being the document's."""
+        return self._in_force(key_header, True)
 
 
 @dataclass

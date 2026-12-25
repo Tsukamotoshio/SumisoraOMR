@@ -54,9 +54,7 @@ function edStatusText() {
   const section = refs.length && ed.doc ? ed.doc.sections[refs[0].section] : null;
   if (!section) return '';
   const bars = edBars(refs[0].section);
-  // 声部中途换拍号会另开一个分段，它仍是同一个声部
-  const partAt = (upTo) => ed.doc.sections.filter((s, i) => i <= upTo && (i === 0 || s.opens_part !== false)).length;
-  const said = partAt(ed.doc.sections.length - 1) > 1 ? [t('w.ed.st.part', { n: partAt(refs[0].section) })] : [];
+  const said = ed.doc.sections.length > 1 ? [t('w.ed.st.part', { n: refs[0].section + 1 })] : [];
   said.push(edPlaceText(positionOf(section, refs[0], bars)));
   if (ed.inputMode) return [t('w.ed.input_mode'), ...said].join(' · ');
   const last = refs[refs.length - 1];

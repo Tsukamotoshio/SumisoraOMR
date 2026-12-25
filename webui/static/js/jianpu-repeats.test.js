@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EditHistory } from './jianpu-edit.js';
-import { hasEnding, hasRepeat, headerRepeats, measureInPart, withEnding, withRepeat } from './jianpu-repeats.js';
+import { hasEnding, hasRepeat, headerRepeats, withEnding, withRepeat } from './jianpu-repeats.js';
 
 const note = (symbol) => ({ symbol, is_rest: false, duration: 4 });
 const section = (n, over = {}) => ({ time_sig: '4/4', measures: Array.from({ length: n }, (_, i) => [note(String(i + 1))]), ...over });
@@ -50,14 +50,26 @@ test('and when one goes out: the next measure takes over its |: and the one befo
   }
 });
 
-test('the header counts the first part through its meter changes; other parts do not move it', () => {
-  const doc = docOf('4S', section(3), section(3, { opens_part: false }), section(6));
-  assert.equal(measureInPart(doc, 1, 2), 5);
-  assert.equal(measureInPart(doc, 2, 2), 2);
+test('other parts do not move the header\'s marks', () => {
+  const doc = docOf('4S', section(6), section(6));
   edit(doc, 'insert_measure', 0, 1);
-  assert.equal(marksOf(doc), '5S');
-  edit(doc, 'insert_measure', 0, 2);
-  assert.equal(marksOf(doc), '5S');
+  assert.equal(marksOf(doc), '4S');
+});
+
+test('meters and keys stay on their measures', () => {
+  const changesAfter = (type, measure, changes) => {
+    const doc = { key_header: '1=C', ...docOf('', section(5, { changes })) };
+    edit(doc, type, measure);
+    return doc.sections[0].changes.map((c) => `${c.at}:${c.token}`).join(' ');
+  };
+  const changes = [{ at: 2, token: '3/4' }, { at: 2, token: '1=D' }, { at: 3, token: '4/4' }];
+  assert.equal(changesAfter('insert_measure', 2, changes), '3:3/4 3:1=D 4:4/4', 'a measure put in there is in the old meter');
+  assert.equal(changesAfter('insert_measure', 3, changes), '2:3/4 2:1=D 4:4/4');
+  assert.equal(changesAfter('delete_measure', 0, changes), '1:3/4 1:1=D 2:4/4');
+  assert.equal(changesAfter('delete_measure', 2, changes), '2:1=D', 'the only 3/4 measure is gone, and 4/4 is what it was');
+  assert.equal(changesAfter('delete_measure', 4, [{ at: 4, token: '3/4' }]), '');
+  const doc = { key_header: '1=C', ...docOf('', section(5, { changes: [{ at: 1, token: '3/4' }] })) };
+  assert.equal(new EditHistory(doc).do({ type: 'delete_measure', at: { section: 0, measure: 0 } }), false, 'a part cannot open with a change');
 });
 
 test('the repeat words of the text move too, and no pair is left empty', () => {

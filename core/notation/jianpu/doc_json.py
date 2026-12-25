@@ -51,14 +51,14 @@ from .primitives import (
     ARTICULATIONS,
     DYNAMIC_MARKS,
     HAIRPIN_STARTS,
-    jianpu_note_to_midi,
-    key_header_tonic_semitone,
+    fill_midi,
 )
 
 # The repeat words a section may carry (6.2b). `|` is the separator between
 # two alternatives, not a barline — see JianpuSection.repeats.
 _REPEAT_TOKENS = frozenset(('A{', '}', '|'))
 _REPEAT_OPEN_RE = re.compile(r'^R(?:[1-9][0-9]*)?\{$')
+_CHANGE_RE = re.compile(r'^(?:\d+/\d+|[16]=[A-G][#b]?)$')
 
 
 def jianpu_doc_to_dict(doc: JianpuDoc) -> dict:
@@ -158,22 +158,16 @@ def _section_from_raw(raw: Any) -> JianpuSection:
     # else in that list is dropped rather than trusted: the serializer writes
     # these straight into the file, so a bad token would make the result
     # unparseable the next time it is opened.
-    repeats: list[dict] = []
-    for item in raw.get('repeats') or []:
-        if not isinstance(item, dict):
-            continue
-        token = str(item.get('token', ''))
-        if token not in _REPEAT_TOKENS and not _REPEAT_OPEN_RE.match(token):
-            continue
-        try:
-            at = int(item.get('at', -1))
-        except (TypeError, ValueError):
-            continue
-        if 0 <= at <= len(measures):
-            repeats.append({'at': at, 'token': token})
-    repeats.sort(key=lambda item: item['at'])
-    return JianpuSection(time_sig=str(raw.get('time_sig', '4/4')), measures=measures,
-                         repeats=repeats, opens_part=raw.get('opens_part', True) is not False)
+    def pinned(name: str, known) -> list[dict]:
+        items = [{'at': _as_int(item.get('at'), -1), 'token': str(item.get('token', ''))}
+                 for item in raw.get(name) or [] if isinstance(item, dict)]
+        return sorted((item for item in items if 0 <= item['at'] <= len(measures) and known(item['token'])),
+                      key=lambda item: item['at'])
+
+    return JianpuSection(
+        time_sig=str(raw.get('time_sig', '4/4')), measures=measures,
+        repeats=pinned('repeats', lambda token: token in _REPEAT_TOKENS or _REPEAT_OPEN_RE.match(token)),
+        changes=pinned('changes', _CHANGE_RE.match))
 
 
 def repeat_marks_from_raw(raw: Any) -> tuple[dict[int, dict[str, bool]], list[dict]]:
@@ -234,8 +228,4 @@ def _recompute_midi(doc: JianpuDoc) -> None:
     Recomputing here means every document that enters through this boundary
     is internally consistent, instead of each caller having to remember.
     """
-    tonic = key_header_tonic_semitone(doc.key_header)
-    for section in doc.sections:
-        for measure in section.measures:
-            for note in measure:
-                note.midi = jianpu_note_to_midi(note, tonic)
+    fill_midi(doc)

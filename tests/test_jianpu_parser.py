@@ -5,6 +5,7 @@ import os
 
 import pytest
 
+from core.notation.jianpu import build_jianpu_ly_text_from_doc
 from core.notation.jianpu.parser import JianpuParseError, parse_jianpu_ly_text
 from core.notation.jianpu.primitives import build_lyric_lines
 
@@ -102,11 +103,30 @@ def test_nextpart_starts_a_new_section_and_resets_time_sig_tracking():
     assert len(doc.sections[1].measures) == 1
 
 
-def test_a_time_signature_inside_a_part_opens_a_section_that_continues_the_part():
-    body = '4/4\n\n1 2 3 4 |\n3/4\n\n5 6 7 |\nNextPart\n4/4\n\n1 1 1 1 |\n'
-    doc = parse_jianpu_ly_text(body)
-    assert [s.time_sig for s in doc.sections] == ['4/4', '3/4', '4/4']
-    assert [s.opens_part for s in doc.sections] == [True, False, True]
+def test_a_meter_and_a_key_may_change_inside_a_part():
+    doc = parse_jianpu_ly_text('1=C\n4/4\n1 2 3 4 |\n3/4\n1=D\n1 6 7 | 1 1 1 |\nNextPart\n4/4\n1 1 1 1 |\n')
+    first, second = doc.sections
+    assert first.changes == [{'at': 1, 'token': '3/4'}, {'at': 1, 'token': '1=D'}] and second.changes == []
+    assert first.meters() == ['4/4', '3/4', '3/4'] and first.keys('1=C') == ['1=C', '1=D', '1=D']
+    assert [n.midi for n in first.measures[1]] == [62, 71, 73] and second.measures[0][0].midi == 60
+
+
+@pytest.mark.parametrize('body', [
+    '1 2 3/4 3 4 |',                       # not at a barline
+    '1 2 3 4 | 3/4,8 q1 | 1 2 3 |',        # a pickup in the middle
+    'R{ 1 2 3 4 | 3/4 1 2 3 }',            # inside a repeat
+    'R{ 1 2 3 4 } 3/4 A{ 1 2 3 | 1 2 3 }',
+    '1 2 3 4 |\n3/4',                      # no measure after it
+    '1 2 3 4 |\n1=D\nNextPart\n4/4\n1 2 3 4 |',
+])
+def test_where_a_meter_may_not_change(body):
+    with pytest.raises(JianpuParseError):
+        parse_jianpu_ly_text(f'1=C\n4/4\n{body}\n')
+
+
+def test_a_change_after_a_repeat_goes_back_where_it_was():
+    text = '1=C\n4/4\nR{ 1 2 3 4 }\n3/4\nR{ 1 2 3 } 5 6 7 |\n'
+    assert text.split('4/4\n')[1] in build_jianpu_ly_text_from_doc(parse_jianpu_ly_text(text))
 
 
 def test_key_title_composer_tempo_are_document_level_not_per_section():
@@ -308,9 +328,8 @@ def test_golden_fixtures_get_non_none_midi_for_real_notes():
     assert checked_any_note, 'expected at least one real note across the golden fixture set'
 
 
-@pytest.mark.parametrize('change', ['1=D', '4=80'])
-@pytest.mark.parametrize('join', ['', 'NextPart\n'])
-def test_a_key_or_tempo_change_after_the_music_starts_is_refused(change, join):
+@pytest.mark.parametrize('join, change', [('', '4=80'), ('NextPart\n', '4=80'), ('NextPart\n', '1=D')])
+def test_a_new_tempo_or_a_part_in_its_own_key_is_refused(join, change):
     # Taken silently, the later one became the whole score's on the next graphical edit.
     with pytest.raises(JianpuParseError):
         parse_jianpu_ly_text(f'1=C\n4=120\n4/4\n1 2 3 4 |\n{join}{change}\n4/4\n1 2 3 4 |\n')

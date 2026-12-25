@@ -128,7 +128,7 @@ def _pass_label(first: int, last: int) -> str:
     return ''.join(f'{n}.' for n in range(first, last + 1))
 
 
-def _body_repeats(section: 'JianpuSection', opens_part: bool, ends_part: bool) -> dict:
+def _body_repeats(section: 'JianpuSection') -> dict:
     """What a section's ``R{ }`` / ``A{ | }`` words print, in the shape of ``JianpuInfo.repeats``.
 
     Read off LilyPond's output for the same text: a repeat at the very start
@@ -178,23 +178,22 @@ def _body_repeats(section: 'JianpuSection', opens_part: bool, ends_part: bool) -
             if kind == 'R3{' and not has_houses:
                 percents[at] = (first, passes)
                 continue
-            if first > 0 or not opens_part:
+            if first > 0:
                 starts.add(first)
             if not has_houses:      # 有房子时 `:|` 画在房子末尾，不在本体末尾
                 ends.add(at - 1)
 
-    num, denom = _parse_time_sig(section.time_sig)
-    bar = num * 4 / denom if num and denom else 4.0
+    bars = [num * 4 / denom if num and denom else 4.0 for num, denom in map(_parse_time_sig, section.meters())]
 
     # 每个小节末尾在一整小节里的位置，照 jianpu-ly：弱起从「整小节长 − 弱起长」数起；
     # 括号截断的小节由后面接着补满；百分号反复要算上没写出来的那几遍；每个房子都从反复本体结束的位置重新数。
     closers = {item['at'] for item in words if item['token'] in ('}', '|')}
     house_starts = {item['at'] for item in words if item['token'] == '|'}
-    pos = bar - _anacrusis_quarters(section.time_sig)
+    pos = bars[0] - _anacrusis_quarters(section.time_sig) if bars else 0.0
     body_end = 0.0
     opened: dict[int, float] = {}    # 各小节开头的位置
     uneven = False
-    for index, measure in enumerate(section.measures):
+    for index, (measure, bar) in enumerate(zip(section.measures, bars, strict=True)):
         if any(item['at'] == index and item['token'] == 'A{' for item in words):
             body_end = pos
         elif index in house_starts:
@@ -210,10 +209,9 @@ def _body_repeats(section: 'JianpuSection', opens_part: bool, ends_part: bool) -
             pos = 0.0     # 普通小节线：写错时值的小节不能连累后面
         elif 0 < index + 1 < count and min(pos, bar - pos) > 1e-6:
             joined.add(index)
-    if ends_part:
-        ends.discard(count - 1)
+    ends.discard(count - 1)
     return {'starts': starts, 'ends': ends, 'joined': joined, 'voltas': voltas, 'uneven_percent': uneven,
-            'opened': {index: at % bar for index, at in opened.items()}}
+            'opened': {index: at % bars[index] for index, at in opened.items()}}
 
 
 def bar_offsets(section: 'JianpuSection') -> dict[str, float]:
@@ -223,7 +221,7 @@ def bar_offsets(section: 'JianpuSection') -> dict[str, float]:
     the bar carries on where it was cut, and every ending where the repeat's
     body stopped. Keyed by measure as JSON keys are, strings.
     """
-    return {str(index): at for index, at in _body_repeats(section, True, False)['opened'].items() if at > 1e-6}
+    return {str(index): at for index, at in _body_repeats(section)['opened'].items() if at > 1e-6}
 
 
 def score_repeats(
@@ -239,14 +237,6 @@ def score_repeats(
     barlines run through every part, as LilyPond's do; the brackets go over
     the top part only. A section's entry is empty when it has none.
     """
-    # 每个分段属于第几个声部、在声部里从第几小节开始（声部内换拍号会另开一段）
-    offsets: list[int] = []
-    parts: list[int] = []
-    for i, section in enumerate(sections):
-        opens = section.opens_part or i == 0
-        offsets.append(0 if opens else offsets[-1] + len(sections[i - 1].measures))
-        parts.append(0 if i == 0 else parts[-1] + int(opens))
-
     starts: set[int] = set()
     ends: set[int] = set()
     joined: set[int] = set()
@@ -266,26 +256,25 @@ def score_repeats(
         label = volta_label(bracket.get('number', ''))
         if label and 0 <= first <= last:
             voltas.append({'label': label, 'first': first, 'last': last})
-    for i, (section, offset, part) in enumerate(zip(sections, offsets, parts, strict=True)):
+    for part, section in enumerate(sections):
         if not section.repeats:
             continue
-        marks = _body_repeats(section, offset == 0, i + 1 == len(parts) or parts[i + 1] != part)
-        starts.update(i + offset for i in marks['starts'])
-        ends.update(i + offset for i in marks['ends'])
-        joined.update(i + offset for i in marks['joined'])
+        marks = _body_repeats(section)
+        starts |= marks['starts']
+        ends |= marks['ends']
+        joined |= marks['joined']
         if part == 0:
-            voltas += [{**v, 'first': v['first'] + offset, 'last': v['last'] + offset} for v in marks['voltas']]
+            voltas += marks['voltas']
 
     out: list[dict] = []
-    for section, offset, part in zip(sections, offsets, parts, strict=True):
+    for part, section in enumerate(sections):
         count = len(section.measures)
         entry: dict = {}
         for key, found in (('starts', starts), ('ends', ends), ('joined', joined)):
-            here = sorted(i - offset for i in found if offset <= i < offset + count)
+            here = sorted(i for i in found if 0 <= i < count)
             if here:
                 entry[key] = here
-        here_voltas = [{**v, 'first': v['first'] - offset, 'last': v['last'] - offset} for v in voltas
-                       if v['first'] < offset + count and v['last'] >= offset] if part == 0 else []
+        here_voltas = [v for v in voltas if v['first'] < count and v['last'] >= 0] if part == 0 else []
         if here_voltas:
             entry['voltas'] = here_voltas
         out.append(entry)
@@ -300,17 +289,10 @@ def line_start_bars(sections: 'list[JianpuSection]', line_starts: list[int]) -> 
     starts in the middle of a bar or past the end of the first part, or when a
     percent repeat shorter than a bar puts jianpu-ly's count out of step.
     """
-    joined: set[int] = set()
-    count = 0
-    for i, section in enumerate(sections):
-        if i and section.opens_part:
-            break
-        marks = _body_repeats(section, count == 0, False)
-        if marks['uneven_percent']:
-            return None
-        joined.update(m + count for m in marks['joined'])
-        count += len(section.measures)
-    if any(start >= count or start - 1 in joined for start in line_starts):
+    marks = _body_repeats(sections[0]) if sections else {'joined': set(), 'uneven_percent': False}
+    joined = marks['joined']
+    count = len(sections[0].measures) if sections else 0
+    if marks['uneven_percent'] or any(start >= count or start - 1 in joined for start in line_starts):
         return None
     return [start + 1 - sum(1 for j in joined if j < start) for start in line_starts]
 
@@ -343,6 +325,7 @@ def jianpu_section_to_render_json(
     slots: list[dict] = []
     tuplets: list[dict] = []
     slurs: list[dict] = []
+    begins: list[float] = []       # 各小节从第几拍开始
     at = Fraction(0)     # 按分数累加：三连音的三分之一加起来仍是整拍
     # The entry the next `-` lengthens: the note it follows, or None after a
     # rest or a note that is not drawn. Tracking it explicitly rather than
@@ -351,6 +334,7 @@ def jianpu_section_to_render_json(
     # rest and playback held it right through (552 tokens in 27 local scores).
     sustained: dict | None = None
     for measure_index, measure in enumerate(section.measures):
+        begins.append(float(at))
         for note_index, note in enumerate(measure):
             # One entry per model note, including the rests and continuation
             # dashes that never become drawn notes. An editing cursor has to be
@@ -435,7 +419,11 @@ def jianpu_section_to_render_json(
                 notes.append(entry)
                 sustained = entry
 
-    numerator, denominator = _parse_time_sig(section.time_sig)
+    keys: list[tuple[float, str]] = [(0, key_header)]
+    meters: list[tuple[float, str]] = [(0, section.time_sig)]
+    for change in section.changes:
+        if change['at'] < len(begins):
+            (keys if '=' in change['token'] else meters).append((begins[change['at']], change['token']))
     out: dict = {
         'notes': notes,
         'slots': slots,
@@ -456,12 +444,11 @@ def jianpu_section_to_render_json(
         # number therefore captions 23 of this project's 74 local scores wrongly.
         # `label` carries the header verbatim so the drawn caption is simply
         # what the file says; the fork falls back to rebuilding when it is absent.
-        'keySignatures': [{
-            'start': 0,
-            'key': key_header_tonic_semitone(key_header),
-            'label': key_header,
-        }],
-        'timeSignatures': [{'start': 0, 'numerator': numerator, 'denominator': denominator}],
+        'keySignatures': [
+            {'start': start, 'key': key_header_tonic_semitone(key), 'label': key} for start, key in keys],
+        'timeSignatures': [
+            {'start': start, 'numerator': numerator, 'denominator': denominator}
+            for start, meter in meters for numerator, denominator in [_parse_time_sig(meter)]],
         'tempos': [{'start': 0, 'qpm': tempo if tempo > 0 else DEFAULT_PLAYBACK_TEMPO}],
     }
     # A declared pickup: jianpu-ly counts the beats of the first measure back

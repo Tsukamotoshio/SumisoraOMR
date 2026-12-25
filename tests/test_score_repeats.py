@@ -63,12 +63,9 @@ def test_header_repeats_reach_every_part_but_brackets_only_the_first():
     assert low == {'starts': [0], 'ends': [1]}
 
 
-def test_marks_are_counted_from_each_sections_own_first_measure():
-    # A time signature change inside a part opens a section of the same part.
+def test_bars_are_measured_in_the_meter_they_are_in():
     sections = _sections('1 1 1 1 | 2 2 2 2 |\n3/4\n3 3 3 | R{ 4 4 4 } 5 5 5 |')
-    first, second = score_repeats(sections, {1: END})
-    assert first == {'ends': [1]}
-    assert second == {'starts': [1], 'ends': [1]}
+    assert score_repeats(sections, {1: END}) == [{'starts': [3], 'ends': [1, 3]}]
 
 
 @pytest.mark.parametrize('bracket', [{}, {'number': 'x', 'first': 0, 'last': 0}, {'number': '1', 'first': 2, 'last': 1},

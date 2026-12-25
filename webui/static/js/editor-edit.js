@@ -4,9 +4,10 @@
 import { $, api, t, toast } from './core.js';
 import { cutCommands, deleteCommands } from './jianpu-tuplets.js';
 import {
-  getNote, allRefs, barQuarterLength, blankMeasureNotes, extractFragment, noteRef, orderBatch, pasteMeasuresCommands,
+  getNote, allRefs, barQuarterLength, blankMeasureNotes, extractFragment, meterAt, noteRef, orderBatch, pasteMeasuresCommands,
   pasteNotesCommands, selectionSpan, steppedDuration,
 } from './jianpu-edit.js';
+import { changeWouldOpen } from './jianpu-repeats.js';
 import { ed } from './editor-state.js';
 import { edRunLint, edSetDirty, edUpdateGutter } from './editor-text.js';
 import { edDrawRenders, edGraphicalTimer, edParseProblem } from './editor-score.js';
@@ -247,7 +248,7 @@ export async function edInsertMeasure(at = edCurrentMeasureRef()) {
   const section = ed.doc.sections[at.section];
   if (!section) return;         // 地址失效（模型刚被换掉）时安静收手，不要抛
   const insertAt = { section: at.section, measure: at.measure + 1 };
-  const notes = blankMeasureNotes(barQuarterLength(section.time_sig));
+  const notes = blankMeasureNotes(barQuarterLength(meterAt(section, at.measure)));
   const kept = ed.inputMode ? null : edSelectionMoved(at.section, insertAt.measure, 1);   // 选择模式下仍选着原来的音符
   if (!ed.history.do({ type: 'insert_measure', at: insertAt, notes })) return;
   if (ed.inputMode) ed.cursor = { section: insertAt.section, measure: insertAt.measure, index: 0 };
@@ -260,6 +261,7 @@ export async function edDeleteMeasure(at = edCurrentMeasureRef()) {
   if (!ed.doc || !ed.history || !at) return;
   const section = ed.doc.sections[at.section];
   if (section && section.measures.length === 1) { toast(t('w.ed.only_measure')); return; }
+  if (section && changeWouldOpen(section, at.measure)) { toast(t('w.ed.change_would_open')); return; }
   if (!await edConfirmFirstEdit()) return;
   const kept = edSelectionMoved(at.section, at.measure, -1);
   if (!ed.history.do({ type: 'delete_measure', at: { section: at.section, measure: at.measure } })) {

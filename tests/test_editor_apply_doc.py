@@ -114,8 +114,6 @@ def test_apply_doc_returns_renders_in_step_with_the_text(tmp_path):
         for s in rebuilt.sections
     ]
     expected[0]['header'] = score_header(rebuilt)   # the title block rides on the first staff
-    for render, section in zip(expected, rebuilt.sections, strict=True):
-        render['opensPart'] = section.opens_part      # which staves form one system (V2g)
     assert applied['renders'] == expected
 
 
@@ -353,14 +351,18 @@ def test_only_the_first_staff_carries_the_title_block(tmp_path):
     assert 'header' not in renders[1]
 
 
-def test_renders_say_which_sections_open_a_part(tmp_path):
-    # The page lays out as one system only sections that sound together (V2g);
-    # a meter change inside a part opens a section that continues it.
+def test_a_meter_and_key_change_reach_the_drawing_and_survive_an_edit(tmp_path):
     service, path, _ = _service(tmp_path)
-    body = '4/4\n\n1 2 3 4 |\n3/4\n\n5 6 7 |\nNextPart\n4/4\n\n1 1 1 1 |\n'
+    body = '1=C\n4/4\n\n1 2 3 4 |\n3/4 1=D\n1 6 7 |\nNextPart\n4/4\n\n1 1 1 1 |\n3/4\n1 1 1 |\n'
     out = service.graphical_render_data(body)
     assert out['ok'], out
-    assert [r['opensPart'] for r in out['renders']] == [True, False, True]
+    first, second = out['renders']
+    assert [(s['start'], s['numerator']) for s in first['timeSignatures']] == [(0, 4), (4, 3)]
+    assert [(s['start'], s['key'], s['label']) for s in first['keySignatures']] == [(0, 0, '1=C'), (4, 2, '1=D')]
+    assert [n['pitch'] for n in first['notes']] == [60, 62, 64, 65, 62, 71, 73]
+    assert len(second['timeSignatures']) == 2
+    applied = service.apply_doc(out['doc'])
+    assert '1 2 3 4 |\n3/4 1=D\n1 6 7 |\nNextPart\n4/4\n1 1 1 1 |\n3/4\n1 1 1 |\n' in applied['text']
 
 
 def test_repeats_from_the_header_are_drawn_and_survive_an_edit(tmp_path):

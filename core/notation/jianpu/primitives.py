@@ -8,6 +8,7 @@ from music21 import chord as m21chord, note as m21note, pitch as m21pitch
 from ...config import (
     ALLOWED_JIANPU_DURATIONS,
     ENABLE_LYRICS_OUTPUT,
+    JianpuDoc,
     JianpuNote,
 )
 
@@ -488,6 +489,15 @@ def jianpu_note_to_midi(note: JianpuNote, key_tonic_semitone: int) -> Optional[i
         return None
     octave_offset = note.upper_dots - note.lower_dots
     return (key_tonic_semitone % 12) + 60 + octave_offset * 12 + relative_semitone
+
+
+def fill_midi(doc: JianpuDoc) -> None:
+    """Derive every note's ``midi`` from its digit and the key its measure is in."""
+    for section in doc.sections:
+        for measure, key in zip(section.measures, section.keys(doc.key_header), strict=True):
+            tonic = key_header_tonic_semitone(key)
+            for note in measure:
+                note.midi = jianpu_note_to_midi(note, tonic)
 
 
 def format_jianpu_note_text(note: JianpuNote) -> str:

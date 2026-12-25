@@ -37,7 +37,7 @@ def test_the_drawing_is_printed_to_the_output(printed, tmp_path):
 
 
 @pytest.mark.parametrize('text', [
-    '1=C\n4/4\n1 2 3 4 |\n3/4 1 2 3 |\n',   # a section that goes on where the last one ended
+    '1=C\n',
     '1=C\n4/4\n1 2 ?? 4 |\n',
 ])
 def test_what_cannot_be_paged_or_read_is_left_to_the_next_fallback(printed, tmp_path, text):

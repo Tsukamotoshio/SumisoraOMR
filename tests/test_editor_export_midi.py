@@ -32,7 +32,7 @@ def test_it_goes_to_output_under_the_name_of_the_exported_pdf(service, tmp_path)
     assert mark.number == 90
 
 
-def test_a_section_after_a_time_signature_change_follows_on(service, tmp_path):
+def test_the_music_after_a_time_signature_change_follows_on(service, tmp_path):
     assert service.export_midi('1=C\n4/4\n\n1 - 3 - |\n3/4\n5 6 7 |\n\nNextPart\n4/4\n1, - - - |\n3/4\n1, - - |\n')['ok']
     upper, lower = _notes(tmp_path / 'song_jianpu.mid')
     assert upper == [(0, 60, 2), (2, 64, 2), (4, 67, 1), (5, 69, 1), (6, 71, 1)]

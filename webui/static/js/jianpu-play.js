@@ -37,12 +37,12 @@ const DRUM_CHANNEL = 9;
 const CLICK_STRONG = 76;
 const CLICK_WEAK = 77;
 
-/** The metronome's beats of one section, in quarters from its start: every unit of its time signature, `strong` where a bar begins. */
+/** The metronome's beats of one part, in quarters from its start: every unit of its time signature, `strong` where a bar begins. */
 export function beatsOf(render) {
-  const { numerator = 4, denominator = 4 } = (render.timeSignatures || [])[0] || {};
-  const unit = 4 / denominator;
   const starts = (render.slots || []).filter((s) => s.ref && s.ref.index === 0);
   return starts.flatMap(({ start, ref }, i) => {
+    const { numerator = 4, denominator = 4 } = (render.timeSignatures || []).findLast((s) => (s.start || 0) <= start) || {};
+    const unit = 4 / denominator;
     const end = i + 1 < starts.length ? starts[i + 1].start : render.totalLength;
     const into = (render.barOffsets || {})[ref.measure] || 0;      // 弱起、被反复切开的小节从中途开始
     const beats = [];
@@ -55,8 +55,7 @@ export function beatsOf(render) {
 
 /**
  * 把 `renders`（每个 NextPart 分段一项）摊平成一条按时间排序的音符事件表。
- * 每个分段占一个 MIDI 通道，这样多声部同时发声不会互相掐断。`opensPart` 为假的分段
- * （声部内换了拍号）接在上一段后面，不与它同时响。
+ * 每个分段占一个 MIDI 通道，这样多声部同时发声不会互相掐断。
  *
  * 每条事件除了发声要用的秒数信息，还带上 `section`（第几个分段）与 `note`
  * （原始的、以"拍"为单位的音符对象）——阶段4.2 的播放高亮要拿它去调对应
@@ -69,29 +68,25 @@ export function buildTimeline(renders) {
   const notes = [];
   const clicks = [];
   let duration = 0;
-  let at = 0;
-  let part = -1;
   (renders || []).forEach((render, sectionIdx) => {
     const qpm = (render.tempos && render.tempos[0] && render.tempos[0].qpm) || 120;
     const secPerQuarter = 60 / qpm;
-    if (sectionIdx === 0 || render.opensPart !== false) { at = 0; part += 1; }
     // 通道 0..15，跳过打击乐通道；分段多于 15 个时回绕（真实文件最多 3-4 个分段，
     // 回绕只是别让下标越界，不是正经的声部管理）。
     let ch = sectionIdx % 15;
     if (ch >= DRUM_CHANNEL) ch += 1;
     for (const n of render.notes || []) {
-      const t = at + n.start * secPerQuarter;
+      const t = n.start * secPerQuarter;
       const dur = n.length * secPerQuarter;
       notes.push({ t, dur, pitch: n.pitch, ch, section: sectionIdx, note: n });
       duration = Math.max(duration, t + dur);
     }
-    if (part === 0) {      // 各声部的小节是对齐的，按第一个声部打拍子
+    if (sectionIdx === 0) {      // 各声部的小节是对齐的，按第一个声部打拍子
       for (const beat of beatsOf(render)) {
-        clicks.push({ t: at + beat.at * secPerQuarter, dur: 0.05, pitch: beat.strong ? CLICK_STRONG : CLICK_WEAK, ch: DRUM_CHANNEL });
+        clicks.push({ t: beat.at * secPerQuarter, dur: 0.05, pitch: beat.strong ? CLICK_STRONG : CLICK_WEAK, ch: DRUM_CHANNEL });
       }
     }
-    at += (render.totalLength || 0) * secPerQuarter;
-    duration = Math.max(duration, at);      // 末尾的休止也算，循环全曲时才接得上拍
+    duration = Math.max(duration, (render.totalLength || 0) * secPerQuarter);      // 末尾的休止也算，循环全曲时才接得上拍
   });
   notes.sort((a, b) => a.t - b.t);
   return { notes, duration, clicks };

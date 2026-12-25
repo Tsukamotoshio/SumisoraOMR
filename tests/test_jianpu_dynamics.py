@@ -212,12 +212,6 @@ class TestRejected:
         with pytest.raises(JianpuParseError, match='后面没有音符'):
             _doc(f'1 2 3 4 | {BS}f\nNextPart\n4/4\n5 6 7 1 |')
 
-    def test_a_mark_before_a_bare_time_signature_change(self):
-        # A signature line starts a section on its own, so this reaches the
-        # timesig branch's check, not NextPart's -- both call sites are needed.
-        with pytest.raises(JianpuParseError, match='后面没有音符'):
-            _doc(f'1 2 3 4 | {BS}f\n3/4\n5 6 7 |')
-
     def test_a_mark_before_a_NextPart_that_has_no_signature_line(self):
         # Malformed (the notes after it have no signature), but the mark is what
         # the reader hits first, so it must be the error that comes out.

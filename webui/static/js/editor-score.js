@@ -6,7 +6,7 @@ import { jianpuPlayer } from './jianpu-play.js';
 import { barNumber, measureOfBar } from './jianpu-status.js';
 import { headerRepeats } from './jianpu-repeats.js';
 import {
-  SCORE_FONTS, NOTE_HEIGHT, PAGE_STAFF_LENGTH, FIRST_INDENT, loadScoreFonts, canPage, drawPages,
+  SCORE_FONTS, NOTE_HEIGHT, PAGE_STAFF_LENGTH, FIRST_INDENT, loadScoreFonts, drawPages,
 } from './scorepage.js';
 import { EditHistory } from './jianpu-edit.js';
 import { ed } from './editor-state.js';
@@ -82,8 +82,7 @@ export async function edDrawRenders(renders, { reload = true } = {}) {
   edLayoutWidth = container.clientWidth;
   // 阶段 V2g：多声部的各分段一起排版——先各自画好小节（layoutLater），再由 alignSystem
   // 统一定断行和每小节的音列，同时起音的音上下对齐、各声部小节线落在同一 x。
-  // 声部内换拍号也会另开一个分段（opensPart 为 false），那不是同时发声的声部，不能对齐。
-  const together = renders.length > 1 && renders.every((r) => r.opensPart !== false);
+  const together = renders.length > 1;
   const staffs = renders.map(() => {
     const staff = document.createElement('div');
     staff.className = 'graphical-staff';
@@ -166,7 +165,7 @@ function edRefitPage() {
  * 阶段 V3b、V3d：*text* 在页面视图里每行（lines）、每页（pages）从哪一小节开始（0 基，不含
  * 第一行、第一页）——存进文件，PDF 照它断行、分页。
  * 与屏幕上正开着哪种视图无关：面板视图的断行随窗口宽度变，不能拿来排 PDF。
- * 排不出来（文本有错、各声部没对齐成系统、声部内换拍号另开了分段）时两者都是 null，由 LilyPond 自己断。
+ * 排不出来（文本有错、各声部没对齐成系统）时两者都是 null，由 LilyPond 自己断。
  */
 export async function edPageBreaks(text) {
   const none = { lines: null, pages: null };
@@ -178,7 +177,6 @@ export async function edPageBreaks(text) {
       if (!r.ok) return none;
       renders = r.renders;
     }
-    if (!canPage(renders)) return none;
     if (renders === edRenders && edPageView && edEditorVisible()) return edCommonBreaks(ed.renderers, edAligned);
     const jr = await edLoadJianpuRenderLib();
     host = edOffscreenHost();

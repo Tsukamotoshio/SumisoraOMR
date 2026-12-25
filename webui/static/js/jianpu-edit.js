@@ -10,7 +10,7 @@
 // JSON 两侧同形，不需要中间再加一层改名映射——少一层就少一处能出错的地方。
 //
 //   doc  = { title, composer, key_header, tempo, sections: [section, ...] }
-//   sect = { time_sig, measures: [[note, ...], ...] }
+//   sect = { time_sig, measures: [[note, ...], ...], repeats, changes }
 //   note = { symbol, accidental, upper_dots, lower_dots, duration, duration_dots,
 //            midi, is_rest, lyrics, dynamic, hairpin_start, hairpin_end, tuplet, tuplet_end,
 //            slur_start, slur_end, articulations }
@@ -24,7 +24,7 @@
 'use strict';
 
 import { ARTICULATIONS, DYNAMIC_MARKS } from './jianpu-lint.js';
-import { headerRepeats, putRepeats, shiftRepeats } from './jianpu-repeats.js';
+import { changeWouldOpen, headerRepeats, putRepeats, shiftRepeats } from './jianpu-repeats.js';
 import { slurFixes, wholeSlurs } from './jianpu-slurs.js';
 import { cutNotes, quarters, restFor, tupletAt, withTupletRests } from './jianpu-tuplets.js';
 
@@ -159,13 +159,13 @@ function cloneNote(note) {
  */
 function cloneSection(section) {
   const src = section || {};
-  // 分段的其余字段（opens_part 等）原样带上：删掉再撤销回来的分段若丢了它们，
-  // 写回时就悄悄变了（声部内换拍号变成新声部、正文反复记号消失）。
+  // 分段的其余字段原样带上：删掉再撤销回来的分段若丢了它们，写回时就悄悄变了。
   return {
     ...src,
     time_sig: src.time_sig ? src.time_sig : '4/4',
     measures: (src.measures || []).map((m) => m.map(cloneNote)),
     ...(src.repeats ? { repeats: src.repeats.map((item) => ({ ...item })) } : {}),
+    ...(src.changes ? { changes: src.changes.map((item) => ({ ...item })) } : {}),
   };
 }
 
@@ -328,6 +328,12 @@ export function barQuarterLength(timeSig) {
   if (!m) return 4.0;
   const ql = (4.0 * Number(m[1])) / Number(m[2]);
   return Number.isFinite(ql) && ql > 0 ? ql : 4.0;
+}
+
+/** The time signature *measure* of a section is in. */
+export function meterAt(section, measure) {
+  const before = (section.changes || []).filter((c) => c.at <= measure && !c.token.includes('='));
+  return before.length ? before[before.length - 1].token : section.time_sig;
 }
 
 /** 施加命令，返回逆命令。地址无效时返回 null（调用方据此判断"什么也没发生"）。 */
@@ -508,7 +514,7 @@ export function applyCommand(doc, cmd) {
       // 全是休止符），而是分段本身没有内容了，下游解析/渲染/播放都没为这种
       // 形状设计过、也没人测过。宁可拒绝这次删除，让用户看见"删不掉"，也不要
       // 造出一份没人验证过能不能正常工作的文档。
-      if (section.measures.length <= 1) return null;
+      if (section.measures.length <= 1 || changeWouldOpen(section, cmd.at.measure)) return null;
       const shifted = cmd.marks || shiftRepeats(doc, cmd.at, -1);
       if (!shifted) return null;
       const marks = putRepeats(doc, cmd.at.section, shifted);

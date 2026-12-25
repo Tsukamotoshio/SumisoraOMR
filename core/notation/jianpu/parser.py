@@ -44,8 +44,9 @@ Rejected, each confirmed by rendering rather than by reading a warning:
 **Articulations** (stage 7.3): ``primitives.ARTICULATIONS``, after the note
 they are printed over, each once.
 
-A key or tempo that changes once the music has started is refused too: the model
-holds one of each.
+A meter or a key may change at a barline inside a part (stage 7.4); not inside a
+repeat. A tempo that changes, or a key that differs from part to part, is refused:
+the model holds one tempo, and one key all parts begin in.
 
 **Tuplets** (stage 7.1), ``3[ q1 q1 q1 ]``, any number jianpu-ly takes. One has to
 end in the measure it began in, cannot hold another, and a mark goes after one of
@@ -84,8 +85,7 @@ from .primitives import (
     ARTICULATIONS,
     DYNAMIC_MARKS,
     HAIRPIN_STARTS,
-    jianpu_note_to_midi,
-    key_header_tonic_semitone,
+    fill_midi,
     lyric_target_notes,
     split_hanzi_lyrics,
 )
@@ -319,11 +319,26 @@ def parse_jianpu_ly_text(body: str) -> JianpuDoc:
             current_section.measures.append(current_measure)
         current_measure = []
 
-    def reject_change_after_music(word: _Word, changes: bool) -> None:
-        """The model has one key and one tempo: taking a later one would rewrite the whole score to it."""
-        if changes and (current_measure or any(section.measures for section in sections)):
-            raise JianpuParseError('图形编辑还不支持中途或分声部换调、换速，请在文本里修改',
-                                   word.line, word.col, word.text)
+    def has_music() -> bool:
+        return bool(current_measure or any(section.measures for section in sections))
+
+    last_change: list[_Word] = []
+
+    def record_change(word: _Word) -> None:
+        """A meter or key that takes over inside the current part."""
+        if current_section is None or current_measure:
+            raise JianpuParseError('换拍号、换调只能写在小节线后面', word.line, word.col, word.text)
+        reject_unclosed_repeats(word)
+        if ',' in word.text:
+            raise JianpuParseError('中途换的拍号不能带弱起', word.line, word.col, word.text)
+        current_section.changes.append({'at': len(current_section.measures), 'token': word.text})
+        last_change[:] = [word]
+
+    def reject_trailing_change() -> None:
+        """A meter or key at the end of a part has no measure to belong to."""
+        if current_section and any(c['at'] == len(current_section.measures) for c in current_section.changes):
+            word = last_change[0]
+            raise JianpuParseError('换拍号、换调后面没有小节', word.line, word.col, word.text)
 
     def reject_unclosed_repeats(at: _Word | None) -> None:
         """A repeat left open at a section boundary or at the end of the file.
@@ -360,7 +375,7 @@ def parse_jianpu_ly_text(body: str) -> JianpuDoc:
 
     def reject_unclosed_slur() -> None:
         if open_slur is not None:
-            raise JianpuParseError('圆滑线没有在本声部（或换拍号之前）结束，缺少 )',
+            raise JianpuParseError('圆滑线没有在本声部结束，缺少 )',
                                    open_slur.line, open_slur.col, open_slur.text)
 
     open_tuplet: _Word | None = None
@@ -436,7 +451,8 @@ def parse_jianpu_ly_text(body: str) -> JianpuDoc:
             # 必须紧跟在反复本体的 `}` 后面，中间不能夹小节。
             last = current_section.repeats[-1] if (current_section and current_section.repeats) else None
             if (current_section is None or not last or last['token'] != '}'
-                    or last['at'] != len(current_section.measures)):
+                    or last['at'] != len(current_section.measures)
+                    or any(c['at'] == last['at'] for c in current_section.changes)):
                 raise JianpuParseError('A{ 必须紧跟在反复段落的 } 后面',
                                        word.line, word.col, word.text)
             record_repeat(text)
@@ -454,6 +470,7 @@ def parse_jianpu_ly_text(body: str) -> JianpuDoc:
             reject_unclosed_slur()
             reject_orphaned_marks()
             flush_pending_defensively()
+            reject_trailing_change()
             current_section = None
             continue
         if text.startswith('title='):
@@ -464,25 +481,30 @@ def parse_jianpu_ly_text(body: str) -> JianpuDoc:
             continue
         m = _KEY_RE.match(text)
         if m:
-            reject_change_after_music(word, text != key_header)
-            key_header = text
+            if current_section is not None and current_section.measures or current_measure:
+                record_change(word)
+            elif text != key_header and has_music():
+                raise JianpuParseError('图形编辑还不支持各声部用不同的调开头，请在文本里修改',
+                                       word.line, word.col, word.text)
+            else:
+                key_header = text
             continue
         m = _TEMPO_RE.match(text)
         if m:
-            reject_change_after_music(word, int(m.group(1)) != tempo)
+            if int(m.group(1)) != tempo and has_music():
+                raise JianpuParseError('图形编辑还不支持中途换速，请在文本里修改', word.line, word.col, word.text)
             tempo = int(m.group(1))
             continue
         m = _TIMESIG_RE.match(text)
         if m:
-            # 拍号总是开启一个新 section——真实文件里 NextPart 后一定紧跟一条
-            # 拍号行（§1.6 更正），开局第一条拍号行同理开启第 0 个 section。
-            reject_unclosed_repeats(word)
-            reject_unclosed_slur()
-            reject_orphaned_marks()
-            flush_pending_defensively()
-            # 前面没有未结束的分段（开头或刚过 NextPart）才是新声部；否则是声部内换拍号。
-            current_section = JianpuSection(time_sig=text, opens_part=current_section is None)
-            sections.append(current_section)
+            # 开头与每个 NextPart 之后的拍号行开启一个声部，之后的是中途换拍号
+            if current_section is None:
+                current_section = JianpuSection(time_sig=text)
+                sections.append(current_section)
+            elif current_measure or current_section.measures:
+                record_change(word)
+            else:
+                current_section.time_sig = text
             continue
         if _LYRIC_LINE_RE.match(text):
             # 歌词行出现在**本分段所有小节之后**（build_lyric_lines 是在每段
@@ -532,17 +554,14 @@ def parse_jianpu_ly_text(body: str) -> JianpuDoc:
     reject_unclosed_repeats(words[-1] if words else None)
     reject_orphaned_marks()
     flush_pending_defensively()
+    reject_trailing_change()
 
     for section, lyric_line in pending_lyrics:
         _apply_lyric_line(section, lyric_line)
 
-    key_tonic_semitone = key_header_tonic_semitone(key_header)
-    for section in sections:
-        for measure in section.measures:
-            for note in measure:
-                note.midi = jianpu_note_to_midi(note, key_tonic_semitone)
-
-    return JianpuDoc(
+    doc = JianpuDoc(
         title=title, composer=composer, key_header=key_header, tempo=tempo,
         sections=sections,
     )
+    fill_midi(doc)
+    return doc

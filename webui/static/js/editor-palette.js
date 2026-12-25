@@ -3,7 +3,6 @@
 
 import { $, t, toast } from './core.js';
 import { PALETTE } from './palette.js';
-import { measureInPart } from './jianpu-repeats.js';
 import { noteRef } from './jianpu-edit.js';
 import { ed } from './editor-state.js';
 import { edFocusedRef, edSelectedRefs, edRunSelectionCommands, edModelNote } from './editor-edit.js';
@@ -49,8 +48,7 @@ function edBuildPalette() {
 
 /** Where the selection *refs* is, for marks that belong to measures (see palette.js). */
 function edWhere(refs) {
-  const at = (ref) => measureInPart(ed.doc, ref.section, ref.measure);
-  return { doc: ed.doc, span: { first: at(refs[0]), last: at(refs[refs.length - 1]) } };
+  return { doc: ed.doc, span: { first: refs[0].measure, last: refs[refs.length - 1].measure } };
 }
 
 /** Which marks the focus note carries, and whether there is a note to put one on. */

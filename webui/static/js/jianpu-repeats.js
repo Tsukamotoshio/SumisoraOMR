@@ -6,15 +6,6 @@
 // measures counted from 0 in the first part. The words `R{ }` / `A{ | }` of the text are
 // in each section's `repeats` ([{ at, token }]), `at` being the measure they stand before.
 
-/** *measure* of *section*, counted from the start of its part. */
-export function measureInPart(doc, section, measure) {
-  let n = measure;
-  for (let i = section; i > 0 && doc.sections[i].opens_part === false; i--) n += doc.sections[i - 1].measures.length;
-  return n;
-}
-
-const inFirstPart = (doc, section) => doc.sections.slice(1, section + 1).every((s) => s.opens_part === false);
-
 /** The header's marks, as saved with the text. */
 export const headerRepeats = (doc) => ({
   repeat_barlines: doc.repeat_barlines || {}, volta_brackets: doc.volta_brackets || [],
@@ -40,8 +31,7 @@ function shiftedHeader(doc, k, delta) {
       volta_brackets: headerRepeats(doc).volta_brackets.map((v) => ({ ...v, first: move(v.first), last: move(v.last) })),
     };
   }
-  const count = doc.sections.findIndex((s, i) => i > 0 && s.opens_part !== false);
-  const total = doc.sections.slice(0, count < 0 ? undefined : count).reduce((n, s) => n + s.measures.length, 0);
+  const total = doc.sections[0].measures.length;
   const starts = flagged(doc, 'start');
   const ends = flagged(doc, 'end');
   const alone = starts.includes(k) && ends.includes(k);   // 反复的就是这一小节：整对去掉
@@ -71,25 +61,52 @@ function shiftedWords(words, k, delta) {
 }
 
 /**
- * Keeps the repeat marks on their notes when a measure goes in before (*delta* 1) or out at (-1) *at*. Call
+ * A section's meter and key changes likewise. A measure put in where one stands comes before it. Once a
+ * measure is out, those left without a measure of their own, or changing nothing, go too.
+ */
+function shiftedChanges(doc, { section, measure }, delta) {
+  const { changes = [], time_sig: meter, measures } = doc.sections[section];
+  if (delta > 0) return changes.map((c) => ({ ...c, at: c.at >= measure ? c.at + 1 : c.at }));
+  const moved = changes.map((c) => ({ ...c, at: c.at > measure ? c.at - 1 : c.at }));
+  const isKey = (c) => c.token.includes('=');
+  const inForce = { false: String(meter).split(',')[0], true: doc.key_header };
+  return moved.filter((c, i) => {
+    const later = moved.slice(i + 1).some((d) => d.at === c.at && isKey(d) === isKey(c));
+    if (later || c.at >= measures.length - 1 || inForce[isKey(c)] === c.token) return false;
+    inForce[isKey(c)] = c.token;
+    return true;
+  });
+}
+
+/**
+ * True when taking *measure* out would leave a part opening with a meter or key change: that belongs
+ * in its header then, where a pickup and the other parts have a say.
+ */
+export function changeWouldOpen(section, measure) {
+  return measure === 0 && (section.changes || []).some((c) => c.at === 1);
+}
+
+/**
+ * Keeps the repeat marks, meters and keys on their notes when a measure goes in before (*delta* 1) or out at (-1) *at*. Call
  * it before the measures change. Returns the marks to put in place, or null when the measure cannot go.
  */
 export function shiftRepeats(doc, at, delta) {
   const words = shiftedWords(doc.sections[at.section].repeats || [], at.measure, delta);
   if (!words) return null;
   return {
-    header: inFirstPart(doc, at.section)
-      ? shiftedHeader(doc, measureInPart(doc, at.section, at.measure), delta) : headerRepeats(doc),
+    header: at.section === 0 ? shiftedHeader(doc, at.measure, delta) : headerRepeats(doc),
     words,
+    changes: shiftedChanges(doc, at, delta),
   };
 }
 
 /** Puts *marks* (of shiftRepeats) in place and returns those that were there. */
 export function putRepeats(doc, section, marks) {
   const sect = doc.sections[section];
-  const before = { header: headerRepeats(doc), words: sect.repeats || [] };
+  const before = { header: headerRepeats(doc), words: sect.repeats || [], changes: sect.changes || [] };
   Object.assign(doc, marks.header);
   if (sect.repeats || marks.words.length) sect.repeats = marks.words;
+  if (sect.changes || marks.changes.length) sect.changes = marks.changes;
   return before;
 }
 

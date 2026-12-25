@@ -422,7 +422,7 @@ function lintJianpuText(text) {
     if (isHeaderLine(word)) {
       const tm = TIMESIG_RE.exec(word);
       if (tm) {
-        endOfPart();   // 拍号行开启新分段，同 parser.py（开头或紧跟 NextPart 时是空操作）
+        endTuplet();
         reportShort(0);
         atBlockEdge = false;     // 新拍号从小节开头数起，与前面括号截在哪里无关
         blockPos = null;

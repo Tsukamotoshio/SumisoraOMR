@@ -170,11 +170,10 @@ async function playFor(player, seconds) {
   return { on, positions };
 }
 
-test('a section that does not open a part goes on where the one before it ended', () => {
-  const { notes, duration } = buildTimeline([quarters(1), { ...quarters(1), opensPart: false }, { ...quarters(1), opensPart: true }]);
-  assert.deepEqual([0, 1, 2].map((i) => notes.find((n) => n.section === i).t), [0, 4, 0]);
-  assert.equal(duration, 8);
-  assert.equal(notes.filter((n) => n.t < 4).length, 8, 'the second part sounds with the first');
+test('the metronome follows a meter that changes', () => {
+  const beats = beatsOf({ timeSignatures: [{ start: 0, numerator: 2, denominator: 4 }, { start: 2, numerator: 3, denominator: 8 }],
+    totalLength: 3.5, slots: [{ start: 0, ref: { measure: 0, index: 0 } }, { start: 2, ref: { measure: 1, index: 0 } }] });
+  assert.deepEqual(beats.map((b) => [b.at, b.strong]), [[0, true], [1, false], [2, true], [2.5, false], [3, false]]);
 });
 
 test('the metronome beats in the time signature\'s unit, a pickup counted back from its barline', () => {

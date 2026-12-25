@@ -189,15 +189,14 @@ test('a mark after the last note of the piece is dropped', () => {
 });
 
 test('a mark after the last note of a section is dropped', () => {
-  // Both boundaries end a section: NextPart, and a time-signature line (which
-  // is what normally follows NextPart, but also starts a section on its own).
+  // A time signature that changes inside the part ends nothing.
   for (const body of [
     '4/4\n\n1 2 3 4 | \\f\nNextPart\n4/4\n5 6 7 1 |\n',
     '4/4\n\n1 2 3 4 | \\f\nNextPart\n5 6 7 1 |\n',
-    '4/4\n\n1 2 3 4 | \\f\n3/4\n5 6 7 |\n',
   ]) {
     assert.deepEqual(codesOf(markDiags(body)), ['mark-no-note'], body);
   }
+  assert.deepEqual(codesOf(markDiags('4/4\n\n1 2 3 4 | \\f\n3/4\n5 6 7 |\n')), []);
 });
 
 test('a second dynamic on the same note warns on the second one only', () => {
@@ -275,10 +274,10 @@ test('an unfinished hairpin ends with its section', () => {
   for (const body of [
     '4/4\n\n1 \\< 2 3 4 |\nNextPart\n4/4\n5 6 7 1 \\! |\n',
     '4/4\n\n1 \\< 2 3 4 |\nNextPart\n5 6 7 1 \\! |\n',
-    '4/4\n\n1 \\< 2 3 4 |\n3/4\n5 6 7 \\! |\n',
   ]) {
     assert.deepEqual(codesOf(markDiags(body)), ['hairpin-unterminated'], body);
   }
+  assert.deepEqual(codesOf(markDiags('4/4\n\n1 \\< 2 3 4 |\n3/4\n5 6 7 \\! |\n')), []);
 });
 
 test('two starts on one note warn on the later one', () => {

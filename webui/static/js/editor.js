@@ -7,7 +7,7 @@
 import { $, api, t, toast, showPage } from './core.js';
 import { PdfView } from './pdfview.js';
 import { jianpuPlayer } from './jianpu-play.js';
-import { canPage, drawPages, printSheets } from './scorepage.js';
+import { drawPages, printSheets } from './scorepage.js';
 import { ed } from './editor-state.js';
 import {
   edDirty, edDiagnostics, edJumpTo, ERROR_TOASTS, edRunLint, edSetDirty, edUpdateGutter,
@@ -187,11 +187,6 @@ async function edExportAsDrawn() {
     if (!data.ok) {
       toast(data.error === 'parse_error' ? t('w.ed.export_as_drawn_unreadable', { line: data.line })
         : t('w.tp.export_failed', { e: data.message || data.error || '' }), { severity: 'error' });
-      return;
-    }
-    // 换拍号处另开的分段是接着奏的，各排各的纸会一段一页；页面视图这时同样不画纸
-    if (!canPage(data.renders)) {
-      toast(t('w.ed.export_as_drawn_meter'), { severity: 'error' });
       return;
     }
     const jr = await edLoadJianpuRenderLib();

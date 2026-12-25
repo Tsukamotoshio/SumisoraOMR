@@ -8,7 +8,7 @@ import {
 } from './jianpu-edit.js';
 import { ed } from './editor-state.js';
 import { edSyncZoomUI } from './editor-score.js';
-import { edBars, edSyncFollowers } from './editor-status.js';
+import { edBars, edSay, edSyncFollowers } from './editor-status.js';
 import { edFocusedRef, edPushModel, edConfirmFirstEdit } from './editor-edit.js';
 import { edPaletteOpen } from './editor-palette.js';
 
@@ -265,6 +265,7 @@ $('ed-gr-container').addEventListener('click', (e) => {
   const hit = e.target.closest ? e.target.closest('[data-signature]') : null;
   if (!hit) return;
   e.stopPropagation();   // 别让它冒泡成"点空白处取消选择"
+  if (!hit.closest('[data-first-signatures]')) { edSay(t('w.ed.change_in_text')); return; }
   const kind = hit.getAttribute('data-signature');
   const wasOpen = kind === 'key' ? edKeyPopOpen : edTimePopOpen;
   edClosePopovers();

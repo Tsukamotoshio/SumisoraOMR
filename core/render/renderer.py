@@ -135,26 +135,21 @@ def render_midi_from_score(score, midi_path: Path) -> bool:
 
 
 def render_midi_from_renders(renders: list[dict], midi_path: Path) -> bool:
-    """Export what the editor plays -- its render JSON, one entry per section -- to a MIDI file.
+    """Export what the editor plays -- its render JSON, one entry per part -- to a MIDI file.
 
-    As it plays: straight through, without taking the repeats. A section with
-    ``opensPart`` false goes on where the one before it ended.
+    As it plays: straight through, without taking the repeats.
     """
     from music21 import note as m21note, stream, tempo as m21tempo
 
     score = stream.Score()
-    at = 0.0
-    for i, render in enumerate(renders):
-        if i == 0 or render.get('opensPart', True):
-            at = 0.0
-            part = stream.Part()
-            part.insert(0, m21tempo.MetronomeMark(number=render['tempos'][0]['qpm']))
-            score.insert(0, part)
+    for render in renders:
+        part = stream.Part()
+        part.insert(0, m21tempo.MetronomeMark(number=render['tempos'][0]['qpm']))
+        score.insert(0, part)
         for entry in render['notes']:
             note = m21note.Note(entry['pitch'], quarterLength=entry['length'])
             note.volume.velocity = entry['intensity']
-            part.insert(at + entry['start'], note)
-        at += render['totalLength']
+            part.insert(entry['start'], note)
     return render_midi_from_score(score, midi_path)
 
 

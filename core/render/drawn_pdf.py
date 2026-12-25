@@ -4,8 +4,8 @@
 The conversion worker has no window to print from, so headless Edge -- part of
 Windows, though it can be uninstalled in the EU -- lays the score out with the
 very scripts of the editor's page view and prints it. Whatever goes wrong (no
-Edge, a text the parser cannot read, a time signature change inside a part) is
-a False, and the caller goes on to the plainer fallbacks.
+Edge, a text the parser cannot read) is a False, and the caller goes on to the
+plainer fallbacks.
 """
 import base64
 import html
@@ -178,8 +178,8 @@ def render_drawn_pdf(
         return False
     try:
         doc = parse_jianpu_ly_text(text)
-        if not doc.sections or any(not s.opens_part for s in doc.sections[1:]):
-            log_message('谱中途换了拍号或没有音符，不能按编辑器排版输出。', logging.WARNING)
+        if not doc.sections:
+            log_message('谱里没有音符，不能按编辑器排版输出。', logging.WARNING)
             return False
         renders = [jianpu_section_to_render_json(s, doc.key_header, doc.tempo) for s in doc.sections]
         renders[0]['header'] = score_header(doc)

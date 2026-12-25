@@ -28,12 +28,7 @@ export function loadScoreFonts() {
     .map((font) => document.fonts.load(font).catch((e) => console.warn('score font', font, e))));
 }
 
-/** Whether *renders* can be laid out on pages: not when a section goes on where the one before ended (a time signature change). */
-export function canPage(renders) {
-  return renders.slice(1).every((r) => r.opensPart !== false);
-}
-
-/** Draws *renders* (see canPage) on A4 pages into *host*, which must take part in the layout. */
+/** Draws *renders* on A4 pages into *host*, which must take part in the layout. */
 export function drawPages(jr, renders, host) {
   const together = renders.length > 1;
   const parts = renders.map((render) => {

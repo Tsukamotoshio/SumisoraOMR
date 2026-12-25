@@ -45,6 +45,7 @@ from .extract import (
     _secondary_voice_overlaps_primary,
     extract_jianpu_measures,
     extract_strict_jianpu_measures,
+    part_changes,
     strip_grace_notes,
 )
 
@@ -182,18 +183,32 @@ def _section_measure_lines(section: 'JianpuSection') -> list[str]:
 
     Which is why the barline after a measure is decided by looking at the
     *next* boundary rather than the current one.
+
+    A meter or key that takes over stands on a line of its own.
     """
     by_boundary: dict[int, list[str]] = {}
     for item in section.repeats:
         by_boundary.setdefault(int(item['at']), []).append(str(item['token']))
+    changes: dict[int, list[str]] = {}
+    for item in section.changes:
+        changes.setdefault(int(item['at']), []).append(str(item['token']))
 
     lines: list[str] = []
     pending: list[str] = []          # words waiting for the start of the next line
+    begun = 0                        # the measure the line begins with
     for index, measure in enumerate(section.measures):
-        if index and index % 4 == 0:
+        words = by_boundary.get(index, [])
+        if index in changes:
+            closing = [word for word in words if not word.startswith('R')]
+            words = words[len(closing):]
+            lines.extend(line for line in (' '.join(pending + closing), ' '.join(changes[index])) if line)
+            pending = []
+            begun = index
+        elif index > begun and (index - begun) % 4 == 0:
             lines.append(' '.join(pending))
             pending = []
-        pending.extend(by_boundary.get(index, []))
+            begun = index
+        pending.extend(words)
         pending.append(measure_tokens(measure))
         following = by_boundary.get(index + 1, [])
         if not following or following[0] not in ('}', '|'):
@@ -249,6 +264,10 @@ def build_jianpu_ly_text(score, title: str, use_strict_timing: bool = False,
                           _return_groups: bool = False):
     """Build jianpu-ly plain-text for all parts in the score.
 
+    A meter that changes inside a part and a key that does are written where they
+    take over (stage 7.4). Not with *use_strict_timing*: that path cuts the notes
+    into bars of the first meter without looking at the score's own measures.
+
     For single-part scores the output is identical to the previous behaviour,
     except that when the single part contains multiple non-rest voices they are
     each extracted as a separate ``NextPart`` section (capped at 4 voices).
@@ -278,94 +297,53 @@ def build_jianpu_ly_text(score, title: str, use_strict_timing: bool = False,
         except Exception:
             pass
 
-    # ── Collect one measures-list per output section ──────────────────────────
+    # ── One section per part, or per voice of a part ──────────────────────────
     _parts = list(score.parts) if score.parts else []
-    _sections: list[list[list[JianpuNote]]] = []
+    _sections: list[JianpuSection] = []
     _voice_groups: list[list[int]] = []   # parallel to _sections groups
-    _time_sig: str = '4/4'
-    _ts_set = False
+    _time_sig = ''
 
-    if len(_parts) <= 1:
-        part = _parts[0] if _parts else None
-        # Detect multiple voices in the single part (skip in strict mode which flattens)
-        _v_ids = _get_voice_ids_in_part(part) if (not use_strict_timing and part is not None) else []
-
-        if len(_v_ids) <= 1:
-            # Single voice (or strict mode) — existing behaviour
-            fn = extract_strict_jianpu_measures if use_strict_timing else extract_jianpu_measures
-            measures, _time_sig = fn(score, key_tonic_semitone)
-            _sections = [measures]
-            _voice_groups = [[0]]
+    def add_section(part, **voice) -> bool:
+        """Extract one part, or one voice of it; False when there is nothing in it."""
+        nonlocal _time_sig
+        changes: list[dict] = []
+        if use_strict_timing:
+            measures, time_sig = extract_strict_jianpu_measures(score, key_tonic_semitone, _part=part)
         else:
-            # Multiple voices within a single part — extract each voice separately
-            log_message(
-                f'[jianpu] 单声部多声道: {len(_v_ids)} 个声道 ({", ".join(str(v) for v in _v_ids[:4])})',
-                _logging.DEBUG,
-            )
-            _primary_vid = _v_ids[0]
-            _group_idxs: list[int] = []
-            for i, vid in enumerate(_v_ids[:4]):
+            changes = part_changes(part, key_header_line) if part is not None else []
+            measures, time_sig = extract_jianpu_measures(
+                score, key_tonic_semitone, _part=part, changes=changes, **voice)
+        _time_sig = _time_sig or time_sig
+        if measures:
+            _sections.append(JianpuSection(
+                _time_sig, measures, changes=[c for c in changes if c['at'] < len(measures)]))
+        return bool(measures)
+
+    for part in _parts or [None]:
+        # Strict mode flattens all voices
+        voice_ids = _get_voice_ids_in_part(part) if part is not None and not use_strict_timing else []
+        first_section = len(_sections)
+        if len(voice_ids) <= 1:
+            add_section(part)
+        else:
+            log_message(f'[jianpu] 多声道声部: {len(voice_ids)} 个声道 ({", ".join(map(str, voice_ids[:4]))})',
+                        _logging.DEBUG)
+            for i, vid in enumerate(voice_ids[:4]):
                 # 跳过伪复声部：次声部音符 onset 严格落在主声部音符时值内 → OMR 误判
-                if i > 0 and part is not None and _secondary_voice_overlaps_primary(part, _primary_vid, vid):
-                    log_message(
-                        f'[jianpu] 跳过伪复声部 voice={vid}（音符与主声部重叠，判定为 OMR 误判）',
-                        _logging.DEBUG,
-                    )
+                if i > 0 and _secondary_voice_overlaps_primary(part, voice_ids[0], vid):
+                    log_message(f'[jianpu] 跳过伪复声部 voice={vid}（音符与主声部重叠，判定为 OMR 误判）',
+                                _logging.DEBUG)
                     continue
-                measures, ts = extract_jianpu_measures(
-                    score, key_tonic_semitone, _part=part, _voice_id=vid,
-                    _multi_voice_mode=True, _is_primary_voice=(i == 0))
-                if not _ts_set:
-                    _time_sig, _ts_set = ts, True
-                if measures:
-                    _group_idxs.append(len(_sections))
-                    _sections.append(measures)
-            _voice_groups = [_group_idxs] if _group_idxs else [[0]]
-    else:
-        # Multi-part path: one section per part / voice combination
-        for part in _parts:
-            if use_strict_timing:
-                # Strict mode flattens all voices; emit one section per part
-                measures, ts = extract_strict_jianpu_measures(score, key_tonic_semitone, _part=part)
-                if not _ts_set:
-                    _time_sig, _ts_set = ts, True
-                if measures:
-                    _voice_groups.append([len(_sections)])
-                    _sections.append(measures)
-            else:
-                voice_ids = _get_voice_ids_in_part(part)
-                if len(voice_ids) <= 1:
-                    # No multi-voice structure — one section for the whole part
-                    measures, ts = extract_jianpu_measures(score, key_tonic_semitone, _part=part)
-                    if not _ts_set:
-                        _time_sig, _ts_set = ts, True
-                    if measures:
-                        _voice_groups.append([len(_sections)])
-                        _sections.append(measures)
-                else:
-                    # Multiple voices: one section per voice (max 4).
-                    # In a multi-part score each Part already maps to a separate staff;
-                    # when a Part contains multiple voice IDs (e.g. due to OMR chord
-                    # encoding), each voice is an independent melodic line and should
-                    # get its own staff row — NOT be merged into a shared polyphonic
-                    # staff (that path is reserved for the single-part case above).
-                    _primary_vid_mp = voice_ids[0]
-                    for i, vid in enumerate(voice_ids[:4]):
-                        # 跳过伪复声部：次声部音符 onset 严格落在主声部音符时值内 → OMR 误判
-                        if i > 0 and _secondary_voice_overlaps_primary(part, _primary_vid_mp, vid):
-                            log_message(
-                                f'[jianpu] 跳过伪复声部 voice={vid}（音符与主声部重叠，判定为 OMR 误判）',
-                                _logging.DEBUG,
-                            )
-                            continue
-                        measures, ts = extract_jianpu_measures(
-                            score, key_tonic_semitone, _part=part, _voice_id=vid,
-                            _multi_voice_mode=True, _is_primary_voice=(i == 0))
-                        if not _ts_set:
-                            _time_sig, _ts_set = ts, True
-                        if measures:
-                            _voice_groups.append([len(_sections)])
-                            _sections.append(measures)
+                add_section(part, _voice_id=vid, _multi_voice_mode=True, _is_primary_voice=(i == 0))
+        added = list(range(first_section, len(_sections)))
+        # Voices of the only part share one polyphonic staff. In a score of several
+        # parts each voice is a line of its own (OMR encodes chords as voices), so
+        # each gets its own row.
+        if len(_parts) <= 1:
+            _voice_groups.append(added or [0])
+        else:
+            _voice_groups.extend([index] for index in added)
+    _time_sig = _time_sig or '4/4'
 
     # ── Assemble jianpu-ly text ───────────────────────────────────────────────
     header = ['% jianpu-ly.py', f'title={title}']
@@ -377,19 +355,14 @@ def build_jianpu_ly_text(score, title: str, use_strict_timing: bool = False,
         header.append(f'4={tempo}')
     header.append('')
 
-    bar_units   = _parse_bar_units(_time_sig)
     pickup_units = _parse_anacrusis_units(_time_sig)
-    measures_per_line = 4
 
     log_message(
         f'[jianpu] build_jianpu_ly_text: {len(_sections)} 个声部段落，共 '
-        f'{sum(len(s) for s in _sections)} 个小节', _logging.DEBUG,
+        f'{sum(len(s.measures) for s in _sections)} 个小节', _logging.DEBUG,
     )
 
-    for section_idx, measures in enumerate(_sections):
-        if section_idx > 0:
-            header.append('NextPart')
-            header.append(_time_sig)  # jianpu-ly resets barLength per part; repeat time sig
+    for section_idx, section in enumerate(_sections):
         # Pad once, up front, and write both the note lines and the lyrics from
         # the result. They used to be derived from different things — notes from
         # the padded measure, lyrics from the raw one — which is fine while
@@ -398,29 +371,15 @@ def build_jianpu_ly_text(score, title: str, use_strict_timing: bool = False,
         # notes. Those dropped notes went on consuming a lyric token, so every
         # syllable after an overflowing bar landed one note late.
         try:
-            padded = [
+            section.measures = [
                 pad_measure_to_bar(
-                    m, (pickup_units if idx == 0 and pickup_units is not None else bar_units))
-                for idx, m in enumerate(measures)
+                    m, (pickup_units if idx == 0 and pickup_units is not None else _parse_bar_units(meter)))
+                for idx, (m, meter) in enumerate(zip(section.measures, section.meters(), strict=True))
             ]
         except Exception as exc:
             log_message(f'[jianpu] 声部 {section_idx} 小节补齐失败: {exc}', _logging.WARNING)
             raise
-        for i in range(0, len(padded), measures_per_line):
-            line_measures = padded[i:i + measures_per_line]
-            try:
-                measure_texts = [
-                    measure_tokens(m)
-                    for m in line_measures
-                ]
-                header.append(' | '.join(measure_texts) + ' |')
-            except Exception as exc:
-                log_message(
-                    f'[jianpu] 处理声部 {section_idx} 小节组 [{i}:{i+measures_per_line}] 失败: {exc}',
-                    _logging.WARNING,
-                )
-                raise
-        header.extend(build_lyric_lines(padded))
+    header.extend(_doc_body_lines(JianpuDoc(title=title, sections=_sections)))
 
     text = _finish_text(header)
     if _return_groups:

@@ -367,10 +367,7 @@ class EditorService:
         # staff carries it, as only the first system of the PDF does (V2a).
         if renders:
             renders[0]['header'] = score_header(doc)
-        # Only sections that begin a part sound together and are laid out as one
-        # system (V2g); a time signature change inside a part opens a section too.
         for render, section in zip(renders, doc.sections, strict=True):
-            render['opensPart'] = section.opens_part
             if offsets := bar_offsets(section):   # for the status bar's beat, not for the drawing
                 render['barOffsets'] = offsets
         for render, marks in zip(renders, score_repeats(doc.sections, doc.repeat_barlines, doc.volta_brackets), strict=True):

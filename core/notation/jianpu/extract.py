@@ -1,8 +1,9 @@
 # core/notation/jianpu/extract.py — Voice analysis and score extraction for Jianpu.
 import logging as _logging
+from collections.abc import Sequence
 from typing import Optional
 
-from music21 import chord as m21chord, dynamics as m21dynamics, expressions as m21expressions, note as m21note, spanner as m21spanner, stream
+from music21 import chord as m21chord, dynamics as m21dynamics, expressions as m21expressions, key as m21key, layout as m21layout, note as m21note, spanner as m21spanner, stream
 
 from ...config import ALLOWED_JIANPU_DURATIONS, JianpuNote
 from ...utils import log_message
@@ -10,13 +11,16 @@ from .primitives import (
     DYNAMIC_MARKS,
     MAX_SANE_BARS,
     _QL_TO_ANACRUSIS_CODE,
+    _format_key_header,
     infer_duration_dots,
+    key_header_tonic_semitone,
     normalize_jianpu_duration,
     note_to_jianpu,
     split_duration_chunks,
 )
 from .measure import (
     _detect_trailing_rest_pickup,
+    _parse_bar_units,
     clone_monophonic_element,
     repair_jianpu_measure,
 )
@@ -485,10 +489,46 @@ def _rescue_dynamics_from_lyrics(measures: list[list[JianpuNote]]) -> None:
             break
 
 
+def part_changes(part, key_header: str) -> list[dict]:
+    """The meters and keys that take over inside *part*, as ``JianpuSection.changes``.
+
+    *key_header* is the key the score opens in; a signature that does not name its
+    mode keeps that of the key before.
+
+    Two kinds of misreading are left out, both seen in the scores we have: a meter
+    as long as the one before (16/16 for 4/4), and a key that holds for exactly one
+    printed line, whose signature was misread on that line alone.
+    """
+    measures = list(part.getElementsByClass(stream.Measure))
+    lines = [0, *(i for i, m in enumerate(measures) if i and any(
+        layout.isNew for layout in m.getElementsByClass((m21layout.SystemLayout, m21layout.PageLayout))))]
+    one_line = set(zip(lines, lines[1:], strict=False))
+    keys = [(i, m.keySignature) for i, m in enumerate(measures) if i and m.keySignature]
+    changes: list[dict] = []
+    for (index, key), following in zip(keys, [*(i for i, _ in keys[1:]), None], strict=False):
+        if (index, following) in one_line:
+            continue
+        if not isinstance(key, m21key.Key):
+            key = key.asKey('minor' if key_header.startswith('6') else 'major')
+        header = _format_key_header(key.tonic, key.mode)
+        if header != key_header:
+            key_header = header
+            changes.append({'at': index, 'token': header})
+    first = part.recurse().getElementsByClass('TimeSignature').first()
+    bar = _parse_bar_units(first.ratioString if first else '4/4')
+    for index, measure in enumerate(measures):
+        meter = measure.timeSignature
+        if index and meter and _parse_bar_units(meter.ratioString) != bar:
+            bar = _parse_bar_units(meter.ratioString)
+            changes.append({'at': index, 'token': meter.ratioString})
+    return sorted(changes, key=lambda change: change['at'])
+
+
 def extract_jianpu_measures(score, key_tonic_semitone: int = 0,
                              _part=None, _voice_id: str = '1',
                              _multi_voice_mode: bool = False,
-                             _is_primary_voice: bool = True) -> tuple[list[list[JianpuNote]], str]:
+                             _is_primary_voice: bool = True,
+                             changes: Sequence[dict] = ()) -> tuple[list[list[JianpuNote]], str]:
     """
     Extract jianpu measure list and time signature from a music21 score.
     Merges polyphony by offset; fills gaps and overflows with rests at bar boundaries.
@@ -506,6 +546,7 @@ def extract_jianpu_measures(score, key_tonic_semitone: int = 0,
                          flat measure content when the measure has no explicit voice
                          containers.  Secondary voices (``_is_primary_voice=False``) emit
                          rests in such measures.
+    changes            : The meters and keys that take over on the way, see part_changes().
     """
     part = _part if _part is not None else (score.parts[0] if score.parts else score.flatten())
     _move_fermatas_to_tie_starts(part)
@@ -551,6 +592,13 @@ def extract_jianpu_measures(score, key_tonic_semitone: int = 0,
 
     tol = 0.01
     for _m_idx, measure in enumerate(measure_streams):
+        for change in changes:
+            if change['at'] != _m_idx:
+                continue
+            if '=' in change['token']:
+                key_tonic_semitone = key_header_tonic_semitone(change['token'])
+            else:
+                nominal_measure_length = _parse_bar_units(change['token']) / 16
         if _m_idx == 0 and _first_measure_length_override is not None:
             measure_length = _first_measure_length_override
         else:
