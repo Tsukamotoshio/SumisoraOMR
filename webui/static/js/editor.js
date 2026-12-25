@@ -9,6 +9,7 @@ import { PdfView } from './pdfview.js';
 import { lintJianpuText, isHeaderLine } from './jianpu-lint.js';
 import { jianpuPlayer, activeNotesAt } from './jianpu-play.js';
 import { PALETTE } from './palette.js';
+import { SHORTCUTS, SHORTCUT_GROUPS, matchShortcut } from './shortcuts.js';
 import {
   SCORE_FONTS, NOTE_HEIGHT, PAGE_STAFF_LENGTH, FIRST_INDENT, loadScoreFonts, canPage, drawPages, printSheets,
 } from './scorepage.js';
@@ -1035,7 +1036,21 @@ function edReselect(ref, fallbackIndex, lastRef) {
 }
 
 /** 把当前模型送去序列化，并用返回结果刷新两个视图。 */
-async function edPushModel(keepRef, fallbackIndex, lastRef) {
+function edPushModel(...args) {
+  const push = edSendModel(...args);
+  edPushing = Promise.allSettled([edPushing, push]);
+  return push;
+}
+
+let edPushing = Promise.resolve();   // 还在路上的图形编辑
+
+/** The text to save or print: waits for a graphical edit still on its way into the text box. */
+async function edSettledText() {
+  await edPushing;
+  return $('ed-text').value;
+}
+
+async function edSendModel(keepRef, fallbackIndex, lastRef) {
   const r = await api().editor_apply_doc(edDoc);
   if (!r.ok) {
     toast(t('w.ed.edit_failed', { e: r.error || '' }), { severity: 'error' });
@@ -1121,28 +1136,37 @@ async function edUndoRedo(redo) {
   await edPushModel(keepRef, fallbackIndex);
 }
 
-/** 按键 → 命令。返回 null 表示这个键与编辑无关，交回给浏览器。 */
-function edCommandForKey(e, ref) {
-  if (e.key >= '1' && e.key <= '7') return { type: 'set_pitch', ref, symbol: e.key };
-  if (e.key === '0') return { type: 'set_rest', ref };
-  if (e.key === 'ArrowUp') return { type: 'set_octave', ref, delta: 1 };
-  if (e.key === 'ArrowDown') return { type: 'set_octave', ref, delta: -1 };
-  if (e.key === '.') return { type: 'toggle_dot', ref };
-  if (e.key === '#') return { type: 'set_accidental', ref, accidental: '#' };
-  if (e.key === 'b') return { type: 'set_accidental', ref, accidental: 'b' };
-  if (e.key === 'n') return { type: 'set_accidental', ref, accidental: '' };
-  if (e.key === 'Delete' || e.key === 'Backspace') return { type: 'delete_note', ref };
-  if (e.key === '+' || e.key === '=' || e.key === '-') {
-    // 时值靠模型里的当前值算下一档，而不是靠渲染投影里的 length——投影已经把
-    // 延音横线折进前一个音符，读它会算错。批量时每个音符各算各的，所以这里必须
-    // 按 ref 取，不能沿用焦点音符。
-    const measure = (edDoc.sections[ref.section] || {}).measures;
-    const model = measure && measure[ref.measure] && measure[ref.measure][ref.index];
-    if (!model) return null;
-    const next = steppedDuration(model, e.key === '-' ? -1 : 1);
-    return next ? { type: 'set_duration', ref, ...next } : null;
+/** The command an editing action (an id of shortcuts.js) means for one note, or null when it means nothing there. */
+function edNoteCommand(action, ref, key) {
+  switch (action) {
+    case 'pitch': return { type: 'set_pitch', ref, symbol: key };
+    case 'rest': return { type: 'set_rest', ref };
+    case 'octave-up': return { type: 'set_octave', ref, delta: 1 };
+    case 'octave-down': return { type: 'set_octave', ref, delta: -1 };
+    case 'dot': return { type: 'toggle_dot', ref };
+    case 'sharp': return { type: 'set_accidental', ref, accidental: '#' };
+    case 'flat': return { type: 'set_accidental', ref, accidental: 'b' };
+    case 'natural': return { type: 'set_accidental', ref, accidental: '' };
+    case 'delete-note': return { type: 'delete_note', ref };
+    case 'longer':
+    case 'shorter': {
+      // 时值靠模型里的当前值算下一档，而不是靠渲染投影里的 length——投影已经把
+      // 延音横线折进前一个音符，读它会算错。批量时每个音符各算各的，所以这里必须
+      // 按 ref 取，不能沿用焦点音符。
+      const model = edModelNote(ref);
+      const next = model && steppedDuration(model, action === 'longer' ? 1 : -1);
+      return next ? { type: 'set_duration', ref, ...next } : null;
+    }
+    default: return null;
   }
-  return null;
+}
+
+/** Runs an editing action on **the whole selection** (阶段5.6a); false when there is nothing for it to do. */
+function edEditSelection(action, key) {
+  const refs = edSelectedRefs();
+  const cmds = refs.map((ref) => edNoteCommand(action, ref, key));
+  if (!cmds.some(Boolean)) return false;
+  return edRunSelectionCommands(cmds, refs);
 }
 
 // ── 录入模式（阶段5.4，B5① 已定的"甲：显式双模式"）──────────────────────────
@@ -1392,43 +1416,16 @@ async function edInsertAtCursor(symbol) {
   await edPushModel(null, 0);
 }
 
-/** 录入模式下的按键；返回 true 表示已处理（调用方据此 preventDefault）。 */
-function edInputModeKey(e) {
-  if (e.key >= '0' && e.key <= '7') { edInsertAtCursor(e.key); return true; }
-  if (e.key === 'ArrowLeft') { edMoveCursor(-1); return true; }
-  if (e.key === 'ArrowRight') { edMoveCursor(1); return true; }
-  if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
-    // 八度是黏滞属性，不是改已录入的音符——与时值一致，整段都按同一个八度录。
-    const delta = e.key === 'ArrowUp' ? 1 : -1;
-    edInputAttrs.octave = Math.max(-3, Math.min(3, edInputAttrs.octave + delta));
-    edRenderModeChip();
-    return true;
-  }
-  if (e.key === '+' || e.key === '=' || e.key === '-') {
-    const next = steppedDuration(edInputAttrs, e.key === '-' ? -1 : 1);
-    if (next) { Object.assign(edInputAttrs, next); edRenderModeChip(); }
-    return true;
-  }
-  if (e.key === '.') {
-    const dotted = edInputAttrs.duration_dots > 0;
-    edInputAttrs.duration_dots = dotted ? 0 : 1;
-    edInputAttrs.duration = dotted ? edInputAttrs.duration / 1.5 : edInputAttrs.duration * 1.5;
-    edRenderModeChip();
-    return true;
-  }
-  if (e.key === '#' || e.key === 'b' || e.key === 'n') {
-    edInputAttrs.accidental = e.key === 'n' ? '' : e.key;
-    edRenderModeChip();
-    return true;
-  }
-  if (e.key === 'Backspace') {
-    // 打字时的"退格"就该是"收回我刚敲的那个"。撤销正好是这个意思，而且因为
-    // 一次录入是一个命令组，被吃掉的休止符会连同插入一起还原——手写一个"删掉
-    // 前一个音符"反而做不到这件事。
-    edUndoRedo(false).then(() => edMoveCursor(-1));
-    return true;
-  }
-  return false;
+/** 录入时的时值、八度、附点、升降号都是黏滞属性：设一次，之后每个新音符都用它，不改已录入的音符。 */
+function edSetInputAttrs(change) {
+  Object.assign(edInputAttrs, change);
+  edRenderModeChip();
+}
+const edInputOctave = (delta) => edSetInputAttrs({ octave: Math.max(-3, Math.min(3, edInputAttrs.octave + delta)) });
+const edInputStep = (dir) => edSetInputAttrs(steppedDuration(edInputAttrs, dir) || {});
+function edInputDot() {
+  const dotted = edInputAttrs.duration_dots > 0;
+  edSetInputAttrs({ duration_dots: dotted ? 0 : 1, duration: dotted ? edInputAttrs.duration / 1.5 : edInputAttrs.duration * 1.5 });
 }
 
 // ── 小节插入/删除（阶段5.5a）─────────────────────────────────────────────────
@@ -1966,8 +1963,127 @@ async function edPasteClipboard() {
   await edPushModel(edInputMode ? null : target, edSelection ? edSelection.focus : 0);
 }
 
+/** 左右方向键移动选择，不改内容；到头了就不动。 */
+function edStepSelection(delta, extend) {
+  if (!edSelection) return false;
+  const next = edSelection.focus + delta;
+  if (next < 0 || next >= (edSectionNotes[edSelection.section] || []).length) return false;
+  edSetSelection(edSelection.section, next, extend);
+  return true;
+}
+
+/** Esc：先关浮层，再退出录入模式；清选区由后面那个 Esc 监听器做。 */
+function edEscape() {
+  if (edKeyPopOpen || edTimePopOpen) edClosePopovers();
+  else if (edInputMode) edSetInputMode(false);
+  else return false;
+  return true;
+}
+
+// 动作表（阶段 8.3）：键是 shortcuts.js 里的 id，值拿到按键事件。动作返回 false 表示此刻无事可做。
+// 两边由 shortcuts.test.js 对齐，少一个或多一个都不通过。
+const ED_ACTIONS = {
+  pitch: (e) => edEditSelection('pitch', e.key),
+  rest: () => edEditSelection('rest'),
+  'octave-up': () => edEditSelection('octave-up'),
+  'octave-down': () => edEditSelection('octave-down'),
+  longer: () => edEditSelection('longer'),
+  shorter: () => edEditSelection('shorter'),
+  dot: () => edEditSelection('dot'),
+  sharp: () => edEditSelection('sharp'),
+  flat: () => edEditSelection('flat'),
+  natural: () => edEditSelection('natural'),
+  'delete-note': () => edEditSelection('delete-note'),
+  palette: () => (edSelectedRefs().length ? edFocusPalette() : false),
+  'select-prev': (e) => edStepSelection(-1, e.shiftKey),
+  'select-next': (e) => edStepSelection(1, e.shiftKey),
+  'input-mode': () => edSetInputMode(!edInputMode),
+  'insert-note': (e) => edInsertAtCursor(e.key),
+  'input-octave-up': () => edInputOctave(1),
+  'input-octave-down': () => edInputOctave(-1),
+  'input-longer': () => edInputStep(1),
+  'input-shorter': () => edInputStep(-1),
+  'input-dot': () => edInputDot(),
+  'input-accidental': (e) => edSetInputAttrs({ accidental: e.key === 'n' ? '' : e.key }),
+  'cursor-prev': () => edMoveCursor(-1),
+  'cursor-next': () => edMoveCursor(1),
+  // 打字时的"退格"就该是"收回我刚敲的那个"。撤销正好是这个意思，而且因为一次录入是一个
+  // 命令组，被吃掉的休止符会连同插入一起还原——手写一个"删掉前一个音符"反而做不到。
+  'take-back': () => edUndoRedo(false).then(() => edMoveCursor(-1)),
+  'insert-measure': () => edInsertMeasure(),
+  'delete-measure': () => edDeleteMeasure(),
+  copy: () => edCopySelection(),
+  paste: () => edPasteClipboard(),
+  undo: () => edUndoRedo(false),
+  redo: () => edUndoRedo(true),
+  save: () => { edSave(); },
+  'zoom-in': () => edZoomStep(1),
+  'zoom-out': () => edZoomStep(-1),
+  'zoom-reset': () => edApplyZoom(1),
+  escape: () => edEscape(),
+  help: (e) => { if (!e.repeat) edOpenKeys(); },
+};
+
+// ── 快捷键帮助（阶段 8.3）────────────────────────────────────────────────────
+
+let edKeysReturnTo = null;   // 关掉帮助后键盘焦点回到哪里
+
+/** Lists shortcuts.js, marking the keys that do something else in MuseScore. */
+function edOpenKeys() {
+  const body = $('ed-keys-body');
+  body.replaceChildren();
+  const cell = (tag, cls, text) => {
+    const el = document.createElement(tag);
+    el.className = cls;
+    el.textContent = text;
+    return el;
+  };
+  for (const group of SHORTCUT_GROUPS) {
+    body.append(cell('h4', '', t(`w.ed.key.group_${group}`)));
+    const list = cell('dl', 'keylist', '');
+    for (const row of SHORTCUTS.filter((s) => s.group === group)) {
+      const what = cell('dd', '', t(row.label));
+      if (row.differs) what.append(cell('span', 'keydiff', t(row.differs)));
+      const key = cell('dt', '', '');
+      key.append(cell('kbd', '', row.show));
+      list.append(key, what);
+    }
+    body.append(list);
+  }
+  edKeysReturnTo = document.activeElement;
+  $('ed-keys-overlay').classList.remove('hidden');
+  body.scrollTop = 0;
+  body.focus();   // 方向键、翻页键直接滚动它
+}
+
+function edCloseKeys() {
+  $('ed-keys-overlay').classList.add('hidden');
+  if (edKeysReturnTo) edKeysReturnTo.focus();
+  edKeysReturnTo = null;
+}
+
+$('ed-keys').addEventListener('click', edOpenKeys);
+$('ed-keys-close').addEventListener('click', edCloseKeys);
+$('ed-keys-overlay').addEventListener('click', (e) => { if (e.target === $('ed-keys-overlay')) edCloseKeys(); });
+
 document.addEventListener('keydown', (e) => {
   if (!edEditorVisible()) return;
+  // 弹层盖着谱面时，按键不能落到看不见的谱面上；帮助自己认 Esc 和再按一次 ?。
+  // Ctrl 组合键仍要拦下默认动作（WebView2 自己会缩放整个窗口、另存网页），其余放行：帮助文字可以复制。
+  if (document.querySelector('.scrim:not(.hidden)')) {
+    const action = matchShortcut(e, 'select');
+    if ((e.ctrlKey || e.metaKey) && ['save', 'zoom-in', 'zoom-out', 'zoom-reset'].includes(action)) e.preventDefault();
+    if ($('ed-keys-overlay').classList.contains('hidden')) return;
+    if (action === 'escape' || action === 'help') {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (!e.repeat) edCloseKeys();   // 按住 ? 不放时别一开一关地闪
+    } else if (e.key === 'Tab') {   // 只在正文与关闭按钮之间走，别让焦点跑到底下的页面去
+      e.preventDefault();
+      $(document.activeElement === $('ed-keys-close') ? 'ed-keys-body' : 'ed-keys-close').focus();
+    }
+    return;
+  }
   // 阶段 8.0b：窄屏抽屉开着时，Esc 只关抽屉——它是最上层的东西。不能顺带退出录入模式或清掉
   // 选区（后面那个 Esc 监听器会清选区，所以要截住它）：用户只是想把参考图收回去接着改。
   if (e.key === 'Escape' && edNarrow.matches && edSideOpen()) {
@@ -1989,81 +2105,10 @@ document.addEventListener('keydown', (e) => {
   // 用鼠标点过播放按钮之后仍然可以直接用数字键继续改谱。
   if ((e.key === 'Enter' || e.key === ' ') && inControl && target.closest('button, a[href]')) return;
 
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
-    e.preventDefault();
-    edUndoRedo(e.shiftKey);   // Ctrl+Shift+Z = 重做，与多数编辑器一致
-    return;
-  }
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
-    e.preventDefault();
-    edUndoRedo(true);
-    return;
-  }
-  if ((e.ctrlKey || e.metaKey) && (e.key === 'Delete' || e.key === 'Backspace')) {
-    e.preventDefault();
-    edDeleteMeasure();
-    return;
-  }
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c') {
-    e.preventDefault();
-    edCopySelection();
-    return;
-  }
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'v') {
-    e.preventDefault();
-    edPasteClipboard();
-    return;
-  }
-  if (e.ctrlKey || e.metaKey) {
-    // 必须 preventDefault：WebView2 里 Ctrl+= / Ctrl+- 默认缩放的是**整个页面**
-    // （连侧边栏、按钮一起变大），而用户想缩的只是谱面。
-    if (e.key === '=' || e.key === '+') { e.preventDefault(); edZoomStep(1); return; }
-    if (e.key === '-' || e.key === '_') { e.preventDefault(); edZoomStep(-1); return; }
-    if (e.key === '0') { e.preventDefault(); edApplyZoom(1); return; }
-  }
-  if (e.ctrlKey || e.metaKey || e.altKey) return;
-
-  // 模式切换先于一切内容按键：Shift+N 进出录入模式，Esc 只退出。
-  if (e.key === 'N') { e.preventDefault(); edSetInputMode(!edInputMode); return; }
-  if (e.key === 'Escape' && (edKeyPopOpen || edTimePopOpen)) {
-    e.preventDefault(); edClosePopovers(); return;
-  }
-  if (e.key === 'Escape' && edInputMode) { e.preventDefault(); edSetInputMode(false); return; }
-
-  // Enter 插入小节：选择模式、录入模式通用，所以放在两者分岔之前。
-  if (e.key === 'Enter') { e.preventDefault(); edInsertMeasure(); return; }
-
-  if (edInputMode) {
-    if (edInputModeKey(e)) e.preventDefault();
-    return;   // 录入模式下不再走下面那套"改选中音符"的键位
-  }
-
-  // 左右方向键移动选择，不改内容。
-  if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && edSelection) {
-    const notes = edSectionNotes[edSelection.section] || [];
-    const next = edSelection.focus + (e.key === 'ArrowRight' ? 1 : -1);
-    if (next >= 0 && next < notes.length) {
-      e.preventDefault();
-      edSetSelection(edSelection.section, next, e.shiftKey);
-    }
-    return;
-  }
-
-  // D：去记号调色板。单独拦在编辑键前面，因为它不生成命令，只移动焦点。
-  if ((e.key === 'd' || e.key === 'D') && !e.ctrlKey && !e.metaKey && !e.altKey) {
-    if (!edSelectedRefs().length) return;
-    e.preventDefault();
-    edFocusPalette();
-    return;
-  }
-
-  // 编辑键作用于**整个选区**，不只是焦点音符（阶段5.6a）。
-  const refs = edSelectedRefs();
-  if (!refs.length) return;
-  const cmds = refs.map((ref) => edCommandForKey(e, ref));
-  if (!cmds.some(Boolean)) return;   // 这个键与编辑无关，交回给浏览器
-  e.preventDefault();
-  edRunSelectionCommands(cmds, refs);
+  const action = matchShortcut(e, edInputMode ? 'input' : 'select');
+  // 返回 false 表示这个键此刻无事可做（多半是没有选中音符），交回给浏览器。
+  // Ctrl 组合键不论做没做成都要拦下：WebView2 里 Ctrl+= / Ctrl+- 默认缩放**整个页面**。
+  if (action && (ED_ACTIONS[action](e) !== false || e.ctrlKey || e.metaKey)) e.preventDefault();
 });
 
 function edClearHighlight() {
@@ -2195,8 +2240,9 @@ function edMarkSaved(text, gen) {
 
 async function edSave() {
   if (!edLoaded) return false;
-  const text = $('ed-text').value;
   const gen = edLoadGen;
+  const text = await edSettledText();
+  if (gen !== edLoadGen) return false;
   const breaks = await edPageBreaks(text);
   if (gen !== edLoadGen) return false;   // 等待期间换了文件：这份文本不属于现在这个文件
   const r = await api().editor_save(text, breaks.lines, breaks.pages);
@@ -2212,8 +2258,9 @@ $('ed-save').addEventListener('click', edSave);
 
 $('ed-render').addEventListener('click', async () => {
   if (!edLoaded) return;
-  const text = $('ed-text').value;
   const gen = edLoadGen;
+  const text = await edSettledText();
+  if (gen !== edLoadGen) return;
   const breaks = await edPageBreaks(text);
   if (gen !== edLoadGen) return;
   const r = await api().editor_render_preview(text, breaks.lines, breaks.pages);

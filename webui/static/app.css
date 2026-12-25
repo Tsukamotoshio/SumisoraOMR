@@ -382,7 +382,7 @@ button { font-family: inherit; cursor: default; }
 .edside .drawer-close { display: none; }   /* 只在窄屏抽屉里出现（宽屏下用主画布上的开关） */
 .chipbtn[aria-pressed="true"] { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 40%, var(--border)); }
 .edtext > .edtext-head { padding: 6px 10px; }
-.edtext-head #ed-symbols { margin-left: auto; }   /* 符号参考随文本栏走（8.0c） */
+.edtext-head #ed-keys { margin-left: auto; }   /* 快捷键与符号参考靠右放在一起（8.0c、8.3） */
 .edtext .chev { transition: transform .15s; }
 .edtext .ed-body { flex: none; height: clamp(140px, 30vh, 340px); }
 .edtext.collapsed > .edtext-head { border-bottom: none; }
@@ -508,6 +508,11 @@ button { font-family: inherit; cursor: default; }
 .nd-help-body h4:first-child { margin-top: 0; }
 .nd-help-body ol { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 5px; }
 .nd-help-body li { font-size: 13px; line-height: 1.55; color: var(--text); }
+/* 谱面快捷键（阶段 8.3）：键 | 说明，与 MuseScore 不同的另起一行标出来 */
+.keylist { margin: 0; display: grid; grid-template-columns: 116px minmax(0, 1fr); gap: 7px 12px; align-items: baseline; }
+.keylist dt, .keylist dd { margin: 0; font-size: 13px; line-height: 1.5; color: var(--text); }
+.keylist kbd { font: 12px/1.6 Consolas, monospace; white-space: pre; padding: 1px 7px; border: 1px solid var(--border); border-radius: 5px; background: var(--inset); }
+.keydiff { display: block; font-size: 12px; color: var(--accent); }
 .nd-help-credit {
   margin: 0; padding-top: 12px; border-top: 1px solid var(--border);
   font-size: 11.5px; line-height: 1.5; color: var(--faint); user-select: text; word-break: break-word;
