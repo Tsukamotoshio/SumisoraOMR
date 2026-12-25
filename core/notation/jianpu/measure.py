@@ -175,8 +175,8 @@ def repair_jianpu_measure(measure_notes: list[JianpuNote], measure_length: float
 def clone_monophonic_element(element, duration: float):
     """Clone a music21 element as a monophonic note: chords become the top pitch.
 
-    Propagates ``.lyrics`` onto the new element — constructing a fresh Note from
-    just a pitch otherwise silently drops any attached lyric, which is how the
+    Propagates ``.lyrics``, articulations and expressions onto the new element —
+    constructing a fresh Note from just a pitch otherwise silently drops any attached lyric, which is how the
     lyrics-support work first surfaced this (see docs/修复计划2与简谱编辑器规划.md's
     B10 appendix): note_to_jianpu() reads ``element.lyrics``, but every element
     on the extraction hot path passes through here first, so without this the
@@ -189,9 +189,11 @@ def clone_monophonic_element(element, duration: float):
     elif isinstance(element, m21chord.Chord):
         top_pitch = max(element.pitches, key=lambda pitch: pitch.midi)
         new_element = m21note.Note(top_pitch)
-        new_element.lyrics = list(element.lyrics)
     else:
         new_element = m21note.Note(element.pitch)
+    if not isinstance(element, m21note.Rest):
         new_element.lyrics = list(element.lyrics)
+        new_element.articulations = list(element.articulations)
+        new_element.expressions = list(element.expressions)
     new_element.duration.quarterLength = normalized_duration
     return new_element

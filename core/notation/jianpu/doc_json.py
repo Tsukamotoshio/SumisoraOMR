@@ -48,6 +48,7 @@ from typing import Any
 
 from ...config import JianpuDoc, JianpuNote, JianpuSection
 from .primitives import (
+    ARTICULATIONS,
     DYNAMIC_MARKS,
     HAIRPIN_STARTS,
     jianpu_note_to_midi,
@@ -139,6 +140,7 @@ def _note_from_raw(raw: Any) -> JianpuNote:
         hairpin_end=raw.get('hairpin_end') is True,
         tuplet=max(0, _as_int(raw.get('tuplet'))),
         tuplet_end=raw.get('tuplet_end') is True,
+        articulations=[mark for mark in ARTICULATIONS if mark in (raw.get('articulations') or ())],
         slur_start=raw.get('slur_start') is True,
         slur_end=raw.get('slur_end') is True,
     )

@@ -430,6 +430,8 @@ def jianpu_section_to_render_json(
                     entry['hairpinStart'] = note.hairpin_start
                 if note.hairpin_end:
                     entry['hairpinEnd'] = True
+                if note.articulations:
+                    entry['articulations'] = note.articulations
                 notes.append(entry)
                 sustained = entry
 

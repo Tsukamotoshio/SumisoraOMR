@@ -164,6 +164,8 @@ class JianpuNote:
     # an eighth of a triplet is 0.5 -- and ``quarters`` is how long it sounds.
     tuplet: int = 0
     tuplet_end: bool = False
+    # Marks printed over the note, in the order of ``primitives.ARTICULATIONS``, each at most once (stage 7.3).
+    articulations: list[str] = field(default_factory=list)
     # Slurs (stage 7.2): one begins or ends on this note. Always paired within a
     # section, never nested; a note may end one and begin the next.
     slur_start: bool = False

@@ -41,6 +41,9 @@ Rejected, each confirmed by rendering rather than by reading a warning:
 * anything outside the whitelist, including a wrong case (``\\PP``) -- a
   LilyPond error.
 
+**Articulations** (stage 7.3): ``primitives.ARTICULATIONS``, after the note
+they are printed over, each once.
+
 A key or tempo that changes once the music has started is refused too: the model
 holds one of each.
 
@@ -78,6 +81,7 @@ import re
 
 from ...config import JianpuDoc, JianpuNote, JianpuSection
 from .primitives import (
+    ARTICULATIONS,
     DYNAMIC_MARKS,
     HAIRPIN_STARTS,
     jianpu_note_to_midi,
@@ -188,13 +192,15 @@ def _decode_note_or_dash(word: _Word) -> JianpuNote:
 def _check_mark_name(word: _Word) -> None:
     """Raise unless *word* is a dynamic mark or a hairpin (``\\<`` ``\\>`` ``\\!``)."""
     name = word.text[1:]
-    if name in DYNAMIC_MARKS or name in HAIRPIN_STARTS or name == '!':
+    if name in ARTICULATIONS or name in DYNAMIC_MARKS or name in HAIRPIN_STARTS or name == '!':
         return
-    if name.lower() in DYNAMIC_MARKS:
+    if name == 'staccato':
+        message = '断奏点印在简谱上与高音点一样，应写作 \\staccatissimo'
+    elif name.lower() in DYNAMIC_MARKS:
         message = f'力度记号区分大小写，应写作 \\{name.lower()}'
     else:
-        message = ('不认识的反斜杠记号：只支持 LilyPond 的力度记号（如 \\p \\mf \\sfz）'
-                   '和渐强渐弱（\\< \\> \\!）')
+        message = ('不认识的反斜杠记号：只支持 LilyPond 的力度记号（如 \\p \\mf \\sfz）、'
+                   '渐强渐弱（\\< \\> \\!）和 ' + ' '.join(f'\\{mark}' for mark in ARTICULATIONS))
     raise JianpuParseError(message, word.line, word.col, word.text)
 
 
@@ -205,7 +211,11 @@ def _attach_mark(target: JianpuNote, word: _Word) -> None:
     renders showed it keeps the first, hence the wording below.
     """
     name = word.text[1:]
-    if name == '!':
+    if name in ARTICULATIONS:
+        if name in target.articulations:
+            raise JianpuParseError(f'这个音符上已经有 {word.text} 了', word.line, word.col, word.text)
+        target.articulations = [mark for mark in ARTICULATIONS if mark in (*target.articulations, name)]
+    elif name == '!':
         if target.hairpin_end:
             raise JianpuParseError('这个音符上已经有 \\! 了，重复的没有作用',
                                    word.line, word.col, word.text)
@@ -501,6 +511,9 @@ def parse_jianpu_ly_text(body: str) -> JianpuDoc:
             _check_mark_name(word)
             if follows_tuplet_bracket():
                 raise JianpuParseError('记号要写在连音里的音符后面', word.line, word.col, word.text)
+            if word.text[1:] in ARTICULATIONS and (
+                    not current_measure or current_measure[-1].is_rest or current_measure[-1].symbol == '-'):
+                raise JianpuParseError('这个记号要紧跟在音符后面（在延音横线之前）', word.line, word.col, word.text)
             if current_measure:
                 _attach_mark(current_measure[-1], word)
             else:

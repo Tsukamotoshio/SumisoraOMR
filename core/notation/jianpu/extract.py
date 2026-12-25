@@ -2,7 +2,7 @@
 import logging as _logging
 from typing import Optional
 
-from music21 import chord as m21chord, dynamics as m21dynamics, note as m21note, spanner as m21spanner, stream
+from music21 import chord as m21chord, dynamics as m21dynamics, expressions as m21expressions, note as m21note, spanner as m21spanner, stream
 
 from ...config import ALLOWED_JIANPU_DURATIONS, JianpuNote
 from ...utils import log_message
@@ -37,6 +37,27 @@ def strip_grace_notes(score) -> int:
             container.remove(el)
             removed += 1
     return removed
+
+
+def _move_fermatas_to_tie_starts(part) -> None:
+    """Move a fermata on a held note's later part to where the note begins, in place.
+
+    Jianpu writes the later parts as dashes, which carry no marks. Only the
+    fermata moves: it holds the note's end wherever it is printed, while an
+    accent or a wedge there says nothing about the note's beginning.
+    """
+    starts: dict[int, m21note.NotRest] = {}      # 音高 -> 正在延续的音
+    for element in part.flatten().notes:
+        if element.tie is None or not element.pitches:
+            continue
+        pitch = max(p.midi for p in element.pitches)
+        if element.tie.type == 'start':
+            starts[pitch] = element
+            continue
+        fermatas = [e for e in element.expressions if isinstance(e, m21expressions.Fermata)]
+        if fermatas and pitch in starts:
+            element.expressions = [e for e in element.expressions if e not in fermatas]
+            starts[pitch].expressions.append(fermatas[0])
 
 
 def _triplet_members(elements: list, measure_length: float) -> dict[int, tuple[float, bool]]:
@@ -487,6 +508,7 @@ def extract_jianpu_measures(score, key_tonic_semitone: int = 0,
                          rests in such measures.
     """
     part = _part if _part is not None else (score.parts[0] if score.parts else score.flatten())
+    _move_fermatas_to_tie_starts(part)
     time_signature = '4/4'
     nominal_measure_length = 4.0
     time_sig = part.recurse().getElementsByClass('TimeSignature')
@@ -710,6 +732,7 @@ def extract_strict_jianpu_measures(score, key_tonic_semitone: int = 0,
     repeat barlines and volta brackets when it falls back to this function.
     """
     part = _part if _part is not None else (score.parts[0] if score.parts else score.flatten())
+    _move_fermatas_to_tie_starts(part)
     # 合并延音线：同小节 start→stop 对合并为单音符；跨小节 tie 的合并音符由
     # append_element_chunks 正确跨 bar 拆分，因此用 retainContainers=True 即可。
     try:
@@ -798,6 +821,7 @@ def extract_strict_jianpu_measures(score, key_tonic_semitone: int = 0,
         """Split an element across bar boundaries and append chunks to the current measure."""
         nonlocal current_measure, current_pos, measures
         remaining = total_duration
+        begun = False
         while remaining > tol:
             # 安全检查：超过小节上限时提前退出
             if len(measures) >= MAX_SANE_BARS:
@@ -825,7 +849,11 @@ def extract_strict_jianpu_measures(score, key_tonic_semitone: int = 0,
                 return
             for piece in split_duration_chunks(piece_total):
                 element_piece = clone_monophonic_element(element_template, piece)
-                current_measure.append(note_to_jianpu(element_piece, key_tonic_semitone))
+                note = note_to_jianpu(element_piece, key_tonic_semitone)
+                if begun:
+                    note.articulations = []      # 拆成几段的音，记号只印在第一段上
+                begun = True
+                current_measure.append(note)
                 current_pos += piece
             remaining -= piece_total
             # 判断当前位置是否恰好是小节边界

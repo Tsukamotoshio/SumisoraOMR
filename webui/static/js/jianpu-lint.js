@@ -44,6 +44,10 @@ const DYNAMIC_MARKS = new Set([
   'fp', 'sf', 'sfp', 'sff', 'sfz', 'fz', 'sp', 'spp', 'rfz', 'n',
 ]);
 
+// 音符上方的记号（7.3），从数字往上的顺序；与 primitives.py 的 ARTICULATIONS 一致，
+// tests/test_jianpu_articulations.py 对比两份。没有 \staccato：它在简谱上与高音点印得一样。
+const ARTICULATIONS = ['tenuto', 'staccatissimo', 'accent', 'trill', 'fermata'];
+
 function isDynamicWord(word) {
   return word.length > 1 && word[0] === '\\' && DYNAMIC_MARKS.has(word.slice(1));
 }
@@ -482,6 +486,7 @@ function lintJianpuText(text) {
       else waitingMarks.push(w);        // 前面没有音符：挂到下一个音符上
       continue;
     }
+    if (word[0] === '\\' && ARTICULATIONS.includes(word.slice(1))) continue;
     if (isUnproducedWord(word)) {
       diagnostics.push({
         severity: 'info', code: 'unproduced-syntax',
@@ -535,4 +540,4 @@ function lintJianpuText(text) {
 // LilyPond does not know before it reaches the model. One list, three places
 // that must agree (here, primitives.py, and whatever the user types), with
 // tests/test_jianpu_dynamics.py holding the first two to each other.
-export { lintJianpuText, tokenize, isHeaderLine, DYNAMIC_MARKS };
+export { lintJianpuText, tokenize, isHeaderLine, DYNAMIC_MARKS, ARTICULATIONS };

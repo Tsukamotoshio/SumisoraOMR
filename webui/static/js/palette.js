@@ -10,7 +10,7 @@
 // Both are also given where the selection is, { doc, span }, for marks that belong to
 // measures: `span` is { first, last }, counted from the start of the part. An entry `of` 'measures' is one.
 // `refused` (an i18n key) is what to say when a selection gives no commands.
-import { DYNAMIC_MARKS } from './jianpu-lint.js';
+import { ARTICULATIONS, DYNAMIC_MARKS } from './jianpu-lint.js';
 import { plainCommands, tripletCommands } from './jianpu-tuplets.js';
 import { slurCommands } from './jianpu-slurs.js';
 import { hasEnding, hasRepeat, withEnding, withRepeat } from './jianpu-repeats.js';
@@ -69,6 +69,15 @@ const hairpin = (direction) => (picked, on, part) => {
   return part.flatMap((p, i) => [...set(p, 'hairpin_start', all[i].start), ...set(p, 'hairpin_end', all[i].end)]);
 };
 
+const ARTICULATION_FACES = { tenuto: '–', staccatissimo: '▾', accent: '>', trill: 'tr', fermata: '𝄐' };
+const carries = (note, mark) => (note.articulations || []).includes(mark);
+const articulation = (mark) => ({
+  id: mark, face: ARTICULATION_FACES[mark], title: `w.ed.${mark}`,
+  isOn: (note) => carries(note, mark),
+  commands: (picked, on) => picked.filter(({ note }) => carries(note, mark) === on)
+    .map(({ ref }) => ({ type: 'set_articulation', ref, mark, value: !on })),
+});
+
 const barline = (id, face, which) => ({
   id, face, title: `w.ed.${id.replace('-', '_')}`, of: 'measures',
   isOn: (_, __, ___, { doc, span }) => hasRepeat(doc, span, which),
@@ -118,6 +127,7 @@ export const PALETTE = [
       },
     ],
   },
+  { id: 'articulations', title: 'w.ed.pal_articulations', items: ARTICULATIONS.map(articulation) },
   { id: 'groups', title: 'w.ed.pal_groups', items: [slur, triplet] },
   {
     id: 'repeats',

@@ -13,7 +13,7 @@
 //   sect = { time_sig, measures: [[note, ...], ...] }
 //   note = { symbol, accidental, upper_dots, lower_dots, duration, duration_dots,
 //            midi, is_rest, lyrics, dynamic, hairpin_start, hairpin_end, tuplet, tuplet_end,
-//            slur_start, slur_end }
+//            slur_start, slur_end, articulations }
 //
 // 新字段不需要在这一侧逐个登记：cloneNote 用展开运算整份复制，命令只改自己负责
 // 的那几个字段，所以 lyrics（5.2.5）和力度/渐强渐弱（6.1a）都会原样活过图形编辑。真正
@@ -23,7 +23,7 @@
 // 甲/乙抉择（含 🟡 档语法的文件要不要开放图形编辑）。这里的设计对两条路都中立。
 'use strict';
 
-import { DYNAMIC_MARKS } from './jianpu-lint.js';
+import { ARTICULATIONS, DYNAMIC_MARKS } from './jianpu-lint.js';
 import { headerRepeats, putRepeats, shiftRepeats } from './jianpu-repeats.js';
 import { slurFixes, wholeSlurs } from './jianpu-slurs.js';
 import { cutNotes, quarters, restFor, tupletAt, withTupletRests } from './jianpu-tuplets.js';
@@ -346,10 +346,11 @@ export function applyCommand(doc, cmd) {
       const before = cloneNote(note);
       note.symbol = cmd.symbol;
       note.is_rest = cmd.symbol === '0';
-      if (note.is_rest) {           // 休止符没有升降号与八度，改过去就得清干净
+      if (note.is_rest) {           // 休止符没有升降号、八度与音符上方的记号，改过去就得清干净
         note.accidental = '';
         note.upper_dots = 0;
         note.lower_dots = 0;
+        note.articulations = [];
       }
       return { type: 'restore_note', ref: cmd.ref, note: before };
     }
@@ -383,6 +384,15 @@ export function applyCommand(doc, cmd) {
       if ((note.dynamic || '') === value) return null;   // 没变就不进撤销栈
       const before = cloneNote(note);
       note.dynamic = value;
+      return { type: 'restore_note', ref: cmd.ref, note: before };
+    }
+    case 'set_articulation': {
+      const note = getNote(doc, cmd.ref);
+      if (!note || !canCarryMark(note) || !ARTICULATIONS.includes(cmd.mark)) return null;
+      const had = note.articulations || [];
+      if (had.includes(cmd.mark) === cmd.value) return null;
+      const before = cloneNote(note);
+      note.articulations = ARTICULATIONS.filter((mark) => (mark === cmd.mark ? cmd.value : had.includes(mark)));
       return { type: 'restore_note', ref: cmd.ref, note: before };
     }
     case 'set_hairpin_start': {

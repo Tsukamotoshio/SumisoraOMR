@@ -438,6 +438,11 @@ test('tuplets: one left open, nested or closed twice is an error', () => {
   assert.deepEqual(unpaired('1 2 3 3[ q1 q2 | q3 ] 4 5 6 |'), []);
 });
 
+test('marks over a note are fine; a staccato dot, which reads as an octave dot, is not', () => {
+  assert.deepEqual(problems('1 \\accent 2 \\tenuto \\fermata 3 \\trill 4 \\staccatissimo |'), []);
+  assert.deepEqual(problems('1 \\staccato 2 3 4 |'), ['bad-token \\staccato']);
+});
+
 test('slurs: one without its other end, or inside another, is a warning', () => {
   assert.deepEqual(problems('1 ( - 2 ) ( 3 | 4 ) 5 6 7 |'), []);
   assert.deepEqual(problems('1 ( 2 ( 3 ) 4 ) |'), ['slur-unpaired (', 'slur-unpaired )']);

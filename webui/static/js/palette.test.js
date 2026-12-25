@@ -52,6 +52,15 @@ test('an entry the note carries takes itself off', () => {
   assert.equal(doc.sections[0].measures[0][0].dynamic, '');
 });
 
+test('a mark goes on the selected notes that lack it, and off those that have it', () => {
+  const doc = docOf(note({ articulations: ['accent'] }), note({ articulations: ['fermata'] }), note());
+  const notes = doc.sections[0].measures[0];
+  apply(doc, 'accent', 3);
+  assert.deepEqual(notes.map((n) => n.articulations.join(' ')), ['accent', 'accent fermata', 'accent']);
+  apply(doc, 'accent', 2, true);
+  assert.deepEqual(notes.map((n) => n.articulations.join(' ')), ['', 'fermata', 'accent']);
+});
+
 test('a hairpin runs from the first selected note to the last', () => {
   const doc = docOf(note(), note({ hairpin_start: '>' }), note({ hairpin_end: true }), note());
   apply(doc, 'cresc', 4);

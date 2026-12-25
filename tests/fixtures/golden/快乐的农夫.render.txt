@@ -23,9 +23,9 @@ notes:
   {"accidental": 0, "intensity": 80, "jianpuNumber": 1, "length": 0.5, "octaveDot": 1, "pitch": 72, "ref": {"index": 5, "measure": 3}, "start": 11.0}
   {"accidental": 0, "intensity": 80, "jianpuNumber": 5, "length": 0.5, "octaveDot": 0, "pitch": 67, "ref": {"index": 6, "measure": 3}, "start": 11.5}
   {"accidental": 0, "intensity": 80, "jianpuNumber": 3, "length": 0.5, "octaveDot": 1, "pitch": 76, "ref": {"index": 7, "measure": 3}, "start": 12.0}
-  {"accidental": 0, "intensity": 80, "jianpuNumber": 7, "length": 1.0, "octaveDot": 0, "pitch": 71, "ref": {"index": 0, "measure": 4}, "start": 12.5}
-  {"accidental": 0, "intensity": 80, "jianpuNumber": 6, "length": 1.0, "octaveDot": 0, "pitch": 69, "ref": {"index": 1, "measure": 4}, "start": 13.5}
-  {"accidental": 0, "intensity": 80, "jianpuNumber": 5, "length": 1.0, "octaveDot": 0, "pitch": 67, "ref": {"index": 2, "measure": 4}, "start": 14.5}
+  {"accidental": 0, "articulations": ["tenuto"], "intensity": 80, "jianpuNumber": 7, "length": 1.0, "octaveDot": 0, "pitch": 71, "ref": {"index": 0, "measure": 4}, "start": 12.5}
+  {"accidental": 0, "articulations": ["tenuto"], "intensity": 80, "jianpuNumber": 6, "length": 1.0, "octaveDot": 0, "pitch": 69, "ref": {"index": 1, "measure": 4}, "start": 13.5}
+  {"accidental": 0, "articulations": ["tenuto"], "intensity": 80, "jianpuNumber": 5, "length": 1.0, "octaveDot": 0, "pitch": 67, "ref": {"index": 2, "measure": 4}, "start": 14.5}
   {"accidental": 0, "intensity": 80, "jianpuNumber": 5, "length": 0.5, "octaveDot": 0, "pitch": 67, "ref": {"index": 4, "measure": 4}, "start": 16.0}
   {"accidental": 0, "intensity": 80, "jianpuNumber": 1, "length": 1.5, "octaveDot": 1, "pitch": 72, "ref": {"index": 0, "measure": 5}, "start": 16.5}
   {"accidental": 0, "intensity": 80, "jianpuNumber": 3, "length": 0.5, "octaveDot": 1, "pitch": 76, "ref": {"index": 1, "measure": 5}, "start": 18.0}
@@ -45,9 +45,9 @@ notes:
   {"accidental": 0, "intensity": 80, "jianpuNumber": 1, "length": 0.5, "octaveDot": 1, "pitch": 72, "ref": {"index": 5, "measure": 7}, "start": 27.0}
   {"accidental": 0, "intensity": 80, "jianpuNumber": 5, "length": 0.5, "octaveDot": 0, "pitch": 67, "ref": {"index": 6, "measure": 7}, "start": 27.5}
   {"accidental": 0, "intensity": 80, "jianpuNumber": 3, "length": 0.5, "octaveDot": 1, "pitch": 76, "ref": {"index": 7, "measure": 7}, "start": 28.0}
-  {"accidental": 0, "intensity": 80, "jianpuNumber": 7, "length": 1.0, "octaveDot": 0, "pitch": 71, "ref": {"index": 0, "measure": 8}, "start": 28.5}
-  {"accidental": 0, "intensity": 80, "jianpuNumber": 6, "length": 1.0, "octaveDot": 0, "pitch": 69, "ref": {"index": 1, "measure": 8}, "start": 29.5}
-  {"accidental": 0, "intensity": 80, "jianpuNumber": 5, "length": 1.0, "octaveDot": 0, "pitch": 67, "ref": {"index": 2, "measure": 8}, "start": 30.5}
+  {"accidental": 0, "articulations": ["tenuto"], "intensity": 80, "jianpuNumber": 7, "length": 1.0, "octaveDot": 0, "pitch": 71, "ref": {"index": 0, "measure": 8}, "start": 28.5}
+  {"accidental": 0, "articulations": ["tenuto"], "intensity": 80, "jianpuNumber": 6, "length": 1.0, "octaveDot": 0, "pitch": 69, "ref": {"index": 1, "measure": 8}, "start": 29.5}
+  {"accidental": 0, "articulations": ["tenuto"], "intensity": 80, "jianpuNumber": 5, "length": 1.0, "octaveDot": 0, "pitch": 67, "ref": {"index": 2, "measure": 8}, "start": 30.5}
   {"accidental": 0, "intensity": 80, "jianpuNumber": 5, "length": 0.5, "octaveDot": 0, "pitch": 67, "ref": {"index": 4, "measure": 8}, "start": 32.0}
   {"accidental": 0, "intensity": 80, "jianpuNumber": 4, "length": 1.5, "octaveDot": 1, "pitch": 77, "ref": {"index": 0, "measure": 9}, "start": 32.5}
   {"accidental": 0, "intensity": 80, "jianpuNumber": 3, "length": 0.5, "octaveDot": 1, "pitch": 76, "ref": {"index": 1, "measure": 9}, "start": 34.0}
@@ -77,9 +77,9 @@ notes:
   {"accidental": 0, "intensity": 80, "jianpuNumber": 1, "length": 0.5, "octaveDot": 1, "pitch": 72, "ref": {"index": 5, "measure": 13}, "start": 51.0}
   {"accidental": 0, "intensity": 80, "jianpuNumber": 5, "length": 0.5, "octaveDot": 0, "pitch": 67, "ref": {"index": 6, "measure": 13}, "start": 51.5}
   {"accidental": 0, "intensity": 80, "jianpuNumber": 3, "length": 0.5, "octaveDot": 1, "pitch": 76, "ref": {"index": 7, "measure": 13}, "start": 52.0}
-  {"accidental": 0, "intensity": 80, "jianpuNumber": 2, "length": 1.0, "octaveDot": 1, "pitch": 74, "ref": {"index": 0, "measure": 14}, "start": 52.5}
-  {"accidental": 0, "intensity": 80, "jianpuNumber": 7, "length": 1.0, "octaveDot": 0, "pitch": 71, "ref": {"index": 1, "measure": 14}, "start": 53.5}
-  {"accidental": 0, "intensity": 80, "jianpuNumber": 1, "length": 1.0, "octaveDot": 1, "pitch": 72, "ref": {"index": 2, "measure": 14}, "start": 54.5}
+  {"accidental": 0, "articulations": ["tenuto"], "intensity": 80, "jianpuNumber": 2, "length": 1.0, "octaveDot": 1, "pitch": 74, "ref": {"index": 0, "measure": 14}, "start": 52.5}
+  {"accidental": 0, "articulations": ["tenuto"], "intensity": 80, "jianpuNumber": 7, "length": 1.0, "octaveDot": 0, "pitch": 71, "ref": {"index": 1, "measure": 14}, "start": 53.5}
+  {"accidental": 0, "articulations": ["tenuto"], "intensity": 80, "jianpuNumber": 1, "length": 1.0, "octaveDot": 1, "pitch": 72, "ref": {"index": 2, "measure": 14}, "start": 54.5}
   {"accidental": 0, "intensity": 80, "jianpuNumber": 5, "length": 0.5, "octaveDot": 0, "pitch": 67, "ref": {"index": 4, "measure": 14}, "start": 56.0}
   {"accidental": 0, "intensity": 80, "jianpuNumber": 4, "length": 1.5, "octaveDot": 1, "pitch": 77, "ref": {"index": 0, "measure": 15}, "start": 56.5}
   {"accidental": 0, "intensity": 80, "jianpuNumber": 3, "length": 0.5, "octaveDot": 1, "pitch": 76, "ref": {"index": 1, "measure": 15}, "start": 58.0}
@@ -109,9 +109,9 @@ notes:
   {"accidental": 0, "intensity": 80, "jianpuNumber": 1, "length": 0.5, "octaveDot": 1, "pitch": 72, "ref": {"index": 5, "measure": 19}, "start": 75.0}
   {"accidental": 0, "intensity": 80, "jianpuNumber": 5, "length": 0.5, "octaveDot": 0, "pitch": 67, "ref": {"index": 6, "measure": 19}, "start": 75.5}
   {"accidental": 0, "intensity": 80, "jianpuNumber": 3, "length": 0.5, "octaveDot": 1, "pitch": 76, "ref": {"index": 7, "measure": 19}, "start": 76.0}
-  {"accidental": 0, "intensity": 80, "jianpuNumber": 2, "length": 1.0, "octaveDot": 1, "pitch": 74, "ref": {"index": 0, "measure": 20}, "start": 76.5}
-  {"accidental": 0, "intensity": 80, "jianpuNumber": 7, "length": 1.0, "octaveDot": 0, "pitch": 71, "ref": {"index": 1, "measure": 20}, "start": 77.5}
-  {"accidental": 0, "intensity": 80, "jianpuNumber": 1, "length": 1.0, "octaveDot": 1, "pitch": 72, "ref": {"index": 2, "measure": 20}, "start": 78.5}
+  {"accidental": 0, "articulations": ["tenuto"], "intensity": 80, "jianpuNumber": 2, "length": 1.0, "octaveDot": 1, "pitch": 74, "ref": {"index": 0, "measure": 20}, "start": 76.5}
+  {"accidental": 0, "articulations": ["tenuto"], "intensity": 80, "jianpuNumber": 7, "length": 1.0, "octaveDot": 0, "pitch": 71, "ref": {"index": 1, "measure": 20}, "start": 77.5}
+  {"accidental": 0, "articulations": ["tenuto"], "intensity": 80, "jianpuNumber": 1, "length": 1.0, "octaveDot": 1, "pitch": 72, "ref": {"index": 2, "measure": 20}, "start": 78.5}
 slots:
   {"dashes": 0, "dots": 0, "duration": 0.5, "is_dash": false, "is_rest": false, "lines": 1, "ref": {"index": 0, "measure": 0}, "start": 0.0}
   {"dashes": 0, "dots": 1, "duration": 1.5, "is_dash": false, "is_rest": false, "lines": 0, "ref": {"index": 0, "measure": 1}, "start": 0.5}

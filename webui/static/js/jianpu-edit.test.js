@@ -81,6 +81,7 @@ const CASES = [
   ['set_dynamic', { type: 'set_dynamic', ref: noteRef(0, 0, 0), value: 'mf' }],
   ['set_hairpin_start', { type: 'set_hairpin_start', ref: noteRef(0, 0, 0), value: '<' }],
   ['set_hairpin_end', { type: 'set_hairpin_end', ref: noteRef(0, 0, 0), value: true }],
+  ['set_articulation', { type: 'set_articulation', ref: noteRef(0, 0, 0), mark: 'accent', value: true }],
 ];
 
 for (const [name, cmd] of CASES) {
@@ -1454,6 +1455,20 @@ test('marks are refused on a rest and on a continuation dash', () => {
     assert.equal(applyCommand(doc, { type: 'set_hairpin_start', ref, value: '<' }), null);
     assert.equal(applyCommand(doc, { type: 'set_hairpin_end', ref, value: true }), null);
   }
+});
+
+test('set_articulation keeps the printing order, and a rest carries none', () => {
+  const doc = makeDoc();
+  const ref = noteRef(0, 0, 0);
+  const set = (mark, value) => applyCommand(doc, { type: 'set_articulation', ref, mark, value });
+  assert.ok(set('fermata', true) && set('tenuto', true) && set('accent', true));
+  assert.deepEqual(getNote(doc, ref).articulations, ['tenuto', 'accent', 'fermata']);
+  assert.ok(set('accent', false));
+  assert.equal(set('accent', false), null, 'nothing to take off');
+  assert.equal(set('staccato', true), null, 'reads as an octave dot');
+  applyCommand(doc, { type: 'set_rest', ref });
+  assert.deepEqual(getNote(doc, ref).articulations, []);
+  assert.equal(set('accent', true), null);
 });
 
 test('set_hairpin_start takes only the two directions', () => {

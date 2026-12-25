@@ -456,6 +456,7 @@ def note_to_jianpu(element, key_tonic_semitone: int = 0) -> JianpuNote:
         midi=note_midi,
         is_rest=False,
         lyrics=_extract_lyrics(element),
+        articulations=_extract_articulations(element),
     )
 
 
@@ -527,6 +528,22 @@ DYNAMIC_MARKS: frozenset[str] = frozenset((
     'fp', 'sf', 'sfp', 'sff', 'sfz', 'fz', 'sp', 'spp', 'rfz', 'n',
 ))
 
+# What a note can carry besides a dynamic, as LilyPond commands, from the digit
+# upwards as LilyPond stacks them. No ``\staccato``: over a digit its dot is
+# the octave dot -- ``1 \staccato`` prints exactly like ``1'`` -- so a staccato
+# is written as jianpu writes it, with the wedge.
+ARTICULATIONS: tuple[str, ...] = ('tenuto', 'staccatissimo', 'accent', 'trill', 'fermata')
+_ARTICULATION_OF_CLASS = {
+    'Tenuto': 'tenuto', 'Staccato': 'staccatissimo', 'Staccatissimo': 'staccatissimo',
+    'Accent': 'accent', 'Trill': 'trill', 'Fermata': 'fermata',
+}
+
+
+def _extract_articulations(element) -> list[str]:
+    """The marks of ``ARTICULATIONS`` a music21 note carries; others (bowings, turns, breaths, strong accents) are left out."""
+    found = {_ARTICULATION_OF_CLASS.get(type(mark).__name__) for mark in [*element.articulations, *element.expressions]}
+    return [mark for mark in ARTICULATIONS if mark in found]
+
 
 def jianpu_note_token(note: JianpuNote) -> str:
     """Produce the jianpu-ly token string for a single note, with its marks.
@@ -553,6 +570,7 @@ def jianpu_note_token(note: JianpuNote) -> str:
         marks.append(')')
     if note.slur_start:
         marks.append('(')
+    marks += [f'\\{mark}' for mark in ARTICULATIONS if mark in note.articulations]
     if note.hairpin_end:
         marks.append('\\!')
     if note.dynamic in DYNAMIC_MARKS:
@@ -682,7 +700,7 @@ def clone_jianpu_note(note: JianpuNote, duration: float, is_first_fragment: bool
     * the syllable — jianpu-ly counts every emitted token as one lyric slot, so
       carrying it onto every fragment would desync all following lyrics by
       the fragment count minus one;
-    * the dynamic, and any hairpin or slur start/end — they mark where the note begins;
+    * the dynamic, the articulations and any hairpin or slur start/end — they mark where the note begins;
       repeating them on each fragment would print the same mark several
       times in a row.
     """
@@ -700,6 +718,7 @@ def clone_jianpu_note(note: JianpuNote, duration: float, is_first_fragment: bool
         dynamic=note.dynamic if is_first_fragment else '',
         hairpin_start=note.hairpin_start if is_first_fragment else '',
         hairpin_end=note.hairpin_end if is_first_fragment else False,
+        articulations=note.articulations if is_first_fragment else [],
         slur_start=note.slur_start and is_first_fragment,
         slur_end=note.slur_end and is_first_fragment,
     )
