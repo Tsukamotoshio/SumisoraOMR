@@ -33,6 +33,8 @@ function makeDoc() {
     title: 'T',
     composer: '',
     key_header: '1=C',
+    repeat_barlines: {},
+    volta_brackets: [],
     tempo: 120,
     sections: [
       { time_sig: '4/4', measures: [[note('1'), note('2')], [note('3'), note('0'), note('5')]] },
@@ -378,7 +380,7 @@ function blankDoc(beats = 4) {
   measure.forEach((n) => { n.midi = null; });
   measure[0].is_rest = true;
   return {
-    title: 'T', composer: '', key_header: '1=C', tempo: 120,
+    title: 'T', composer: '', key_header: '1=C', tempo: 120, repeat_barlines: {}, volta_brackets: [],
     sections: [{ time_sig: beats + '/4', measures: [measure] }],
   };
 }
@@ -613,7 +615,8 @@ test('insert_measure inserts a blank measure and delete_measure is its exact inv
   const before = clone(doc);
   const notes = blankMeasureNotes(4.0);
   const inverse = applyCommand(doc, { type: 'insert_measure', at: { section: 0, measure: 1 }, notes });
-  assert.deepEqual(inverse, { type: 'delete_measure', at: { section: 0, measure: 1 } });
+  const marks = { header: { repeat_barlines: {}, volta_brackets: [] }, words: [] };
+  assert.deepEqual(inverse, { type: 'delete_measure', at: { section: 0, measure: 1 }, marks });
   assert.equal(doc.sections[0].measures.length, 3);
   assert.deepEqual(measureAt(doc, 0, 1).map((n) => n.symbol), ['0', '-', '-', '-']);
   // Untouched measures keep their identity — only a new one was spliced in.
@@ -622,7 +625,7 @@ test('insert_measure inserts a blank measure and delete_measure is its exact inv
 
   const reInverse = applyCommand(doc, inverse);
   assert.deepEqual(doc, before, 'delete undoes the insert exactly');
-  assert.deepEqual(reInverse, { type: 'insert_measure', at: { section: 0, measure: 1 }, notes });
+  assert.deepEqual(reInverse, { type: 'insert_measure', at: { section: 0, measure: 1 }, notes, marks });
 });
 
 test('insert_measure appends when the index equals the measure count', () => {
@@ -719,7 +722,7 @@ test('blankMeasureNotes stays bounded for an absurd but finite bar length', () =
 function clipDoc() {
   const m = (...symbols) => symbols.map((s) => note(s));
   return {
-    title: 'T', composer: '', key_header: '1=C', tempo: 120,
+    title: 'T', composer: '', key_header: '1=C', tempo: 120, repeat_barlines: {}, volta_brackets: [],
     sections: [{
       time_sig: '4/4',
       measures: [m('1', '2', '3', '4'), m('5', '6', '7', '1'), blankMeasureNotes(4.0)],
@@ -909,7 +912,7 @@ test('a copied fragment pastes identically into a different document', () => {
 
 function batchDoc() {
   return {
-    title: 'T', composer: '', key_header: '1=C', tempo: 120,
+    title: 'T', composer: '', key_header: '1=C', tempo: 120, repeat_barlines: {}, volta_brackets: [],
     sections: [{
       time_sig: '4/4',
       measures: [[note('1'), note('2'), note('3'), note('4')],

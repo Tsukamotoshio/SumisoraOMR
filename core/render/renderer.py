@@ -679,6 +679,25 @@ def with_meta_line_starts(header_text: str, line_starts: Optional[list[int]],
     layout: dict = {'line_starts': line_starts} if line_starts else {}
     if line_starts and page_starts is not None:
         layout['page_starts'] = page_starts
+    return _with_meta(header_text, ('line_starts', 'page_starts'), layout)
+
+
+def with_meta_repeats(header_text: str, repeat_barlines: dict[int, dict[str, bool]],
+                      volta_brackets: list[dict]) -> str:
+    """*header_text* with the repeat marks in its meta line replaced (stage 6.2e), as with_meta_line_starts() does.
+
+    A malformed line is replaced: the user has entered these marks, and nothing can read that line.
+    """
+    _, barlines, voltas = parse_jianpu_meta_comment(header_text)
+    if (barlines, voltas) == (repeat_barlines, volta_brackets):
+        return header_text
+    return _with_meta(header_text, ('repeat_barlines', 'volta_brackets'), {
+        'repeat_barlines': {str(k): v for k, v in repeat_barlines.items()}, 'volta_brackets': volta_brackets,
+    }, repair=True)
+
+
+def _with_meta(header_text: str, keys: tuple[str, ...], values: dict, repair: bool = False) -> str:
+    """*header_text* with *keys* of its meta line removed and *values* put in."""
     lines = header_text.splitlines()
     for i, line in enumerate(lines):
         if not line.strip().startswith(_META_LINE_PREFIX):
@@ -686,21 +705,23 @@ def with_meta_line_starts(header_text: str, line_starts: Optional[list[int]],
         try:
             meta = json.loads(line.strip()[len(_META_LINE_PREFIX):])
         except ValueError:
-            return header_text
+            meta = None
         if not isinstance(meta, dict):
+            if not repair:
+                return header_text
+            meta = {}
+        stored = {key: meta.pop(key) for key in keys if key in meta}
+        if stored == values:
             return header_text
-        stored = {key: meta.pop(key) for key in ('line_starts', 'page_starts') if key in meta}
-        if stored == layout:
-            return header_text
-        meta.update(layout)
+        meta.update(values)
         if meta:
             lines[i] = f'{_META_LINE_PREFIX} {json.dumps(meta, separators=(",", ":"))}'
         else:
             del lines[i]     # 这一行当初就是为断行加的
         return '\n'.join(lines) + '\n' if lines else ''
-    if not layout:
+    if not values:
         return header_text
-    meta_line = f'{_META_LINE_PREFIX} {json.dumps(layout, separators=(",", ":"))}'
+    meta_line = f'{_META_LINE_PREFIX} {json.dumps(values, separators=(",", ":"))}'
     # 紧跟在 # 块后面，再留一个空行与正文隔开（_split_header 把它算进头部）
     head = header_text.rstrip()      # 分隔行可能带空格，留着它元数据行就落到正文里去了
     return f'{head}\n{meta_line}\n\n' if head else f'{meta_line}\n\n'

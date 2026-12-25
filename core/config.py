@@ -208,4 +208,7 @@ class JianpuDoc:
     tempo: int = 0
     sections: list[JianpuSection] = field(default_factory=list)
     voice_groups: list[list[int]] = field(default_factory=list)
+    # The header's repeat marks, by measure of the first part (see score_repeats()):
+    # not in the text, so the parser leaves them empty and webui/editor.py fills them in.
     repeat_barlines: dict[int, dict[str, bool]] = field(default_factory=dict)
+    volta_brackets: list[dict] = field(default_factory=list)

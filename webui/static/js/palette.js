@@ -7,7 +7,10 @@
 // turns a selection into edit commands (`commands`, given { ref, note } for each
 // selected note; `on`: the mark is carried, so the click takes it off again; and
 // the same pairs for every note of the part, for marks that reach past the selection).
+// Both are also given where the selection is, { doc, span }, for marks that belong to
+// measures: `span` is { first, last }, counted from the start of the part. An entry `of` 'measures' is one.
 import { DYNAMIC_MARKS } from './jianpu-lint.js';
+import { hasEnding, hasRepeat, withEnding, withRepeat } from './jianpu-repeats.js';
 
 /**
  * The command that brings one mark of a picked note to *value*, or none when it is there already: a group
@@ -63,6 +66,18 @@ const hairpin = (direction) => (picked, on, part) => {
   return part.flatMap((p, i) => [...set(p, 'hairpin_start', all[i].start), ...set(p, 'hairpin_end', all[i].end)]);
 };
 
+const barline = (id, face, which) => ({
+  id, face, title: `w.ed.${id.replace('-', '_')}`, of: 'measures',
+  isOn: (_, __, ___, { doc, span }) => hasRepeat(doc, span, which),
+  commands: (_, on, __, { doc, span }) => [{ type: 'set_repeats', value: withRepeat(doc, span, which, !on) }],
+});
+
+const ending = (number) => ({
+  id: `ending-${number}`, face: `${number}.`, title: 'w.ed.ending', of: 'measures',
+  isOn: (_, __, ___, { doc, span }) => hasEnding(doc, span, number),
+  commands: (_, on, __, { doc, span }) => [{ type: 'set_repeats', value: withEnding(doc, span, number, !on) }],
+});
+
 export const PALETTE = [
   {
     id: 'dynamics',
@@ -85,6 +100,17 @@ export const PALETTE = [
         id: 'hairpin-end', face: '!', title: 'w.ed.hairpin_end', isOn: (_, __, last) => last.hairpin_end === true,
         commands: (picked, on) => set(picked[picked.length - 1], 'hairpin_end', !on),   // 一条只有一个结尾：最后一个音
       },
+    ],
+  },
+  {
+    id: 'repeats',
+    title: 'w.ed.pal_repeats',
+    items: [
+      barline('repeat-pair', '|: :|', { start: true, end: true }),
+      barline('repeat-start', '|:', { start: true }),
+      barline('repeat-end', ':|', { end: true }),
+      ending('1'),
+      ending('2'),
     ],
   },
 ];

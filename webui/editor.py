@@ -31,6 +31,7 @@ from core.notation.jianpu import (
     jianpu_doc_to_dict,
     jianpu_section_to_render_json,
     parse_jianpu_ly_text,
+    repeat_marks_from_raw,
     score_header,
     score_repeats,
 )
@@ -38,6 +39,7 @@ from core.render.renderer import (
     parse_jianpu_meta_comment,
     render_editor_txt_to_pdf,
     with_meta_line_starts,
+    with_meta_repeats,
 )
 from core.render.renderer import split_editor_header as _split_header
 from core.utils import log_message
@@ -273,7 +275,7 @@ class EditorService:
     # ── 保存 ─────────────────────────────────────────────────────────────────
 
     def save(self, body: str, line_starts: Optional[list] = None,
-             page_starts: Optional[list] = None) -> dict:
+             page_starts: Optional[list] = None, repeats: Optional[dict] = None) -> dict:
         """Write *body* under the file's header.
 
         *line_starts* are the measures (0-based) that begin a line in the page
@@ -281,6 +283,7 @@ class EditorService:
         so the PDF breaks its lines there. *page_starts* are those that begin
         a page (stage V3d), None to let LilyPond turn the pages. None when the page could not be laid
         out: whatever an earlier save stored no longer fits the text, so it goes.
+        *repeats* are the model's repeat marks for the header, None to keep the file's.
         """
         if self._current is None:
             return {'ok': False, 'error': 'no_file'}
@@ -288,6 +291,8 @@ class EditorService:
         pages = (None if page_starts is None
                  else [int(i) for i in page_starts if isinstance(i, (int, float))])
         self._header = with_meta_line_starts(self._header, starts, pages)
+        if repeats is not None:
+            self._header = with_meta_repeats(self._header, *repeat_marks_from_raw(repeats))
         try:
             with self._file_lock:
                 self._current.write_text(self._header + (body or ''), encoding='utf-8')
@@ -298,9 +303,10 @@ class EditorService:
 
     # ── 图形化渲染数据（txt → JianpuDoc → JianpuRender JSON，阶段3.2）────────
 
-    def graphical_render_data(self, body: Optional[str] = None) -> dict:
+    def graphical_render_data(self, body: Optional[str] = None, repeats: Optional[dict] = None) -> dict:
         """Parse the CURRENT buffer into a JianpuRender JianpuInfo JSON per section.
 
+        *repeats* are the editor's repeat marks, None for those of the file's header.
         Read-only and does not save — unlike render_preview() (the LilyPond
         PDF path), this never has to touch disk since the graphical renderer
         only needs the in-memory JianpuDoc, not a saved file.
@@ -334,6 +340,10 @@ class EditorService:
             return {'ok': False, 'error': 'parse_error', 'message': str(exc), 'line': exc.line, 'col': exc.col}
         if not doc.sections:
             return {'ok': False, 'error': 'empty'}
+        if repeats is None:
+            _, barlines, voltas = parse_jianpu_meta_comment(self._header)
+            repeats = {'repeat_barlines': barlines, 'volta_brackets': voltas}   # 可能被手改过，一样要过滤
+        doc.repeat_barlines, doc.volta_brackets = repeat_marks_from_raw(repeats)
         out = {'ok': True, 'renders': self._renders_of(doc), 'doc': jianpu_doc_to_dict(doc)}
         losses = _writeback_losses(body, doc)
         if losses:
@@ -355,10 +365,7 @@ class EditorService:
             render['opensPart'] = section.opens_part
             if offsets := bar_offsets(section):   # for the status bar's beat, not for the drawing
                 render['barOffsets'] = offsets
-        # Repeats come from the header's meta line (what OMR recognised; the
-        # preview injects the same) and from the body's own `R{ }` / `A{ }`.
-        _, repeat_barlines, volta_brackets = parse_jianpu_meta_comment(self._header)
-        for render, marks in zip(renders, score_repeats(doc.sections, repeat_barlines, volta_brackets), strict=True):
+        for render, marks in zip(renders, score_repeats(doc.sections, doc.repeat_barlines, doc.volta_brackets), strict=True):
             if marks:
                 render['repeats'] = marks
         return renders
@@ -419,12 +426,12 @@ class EditorService:
     # ── 预览渲染（txt → LilyPond → PDF；完成推 editor_preview_ready）─────────
 
     def render_preview(self, body: Optional[str] = None, line_starts: Optional[list] = None,
-                       page_starts: Optional[list] = None) -> dict:
+                       page_starts: Optional[list] = None, repeats: Optional[dict] = None) -> dict:
         """Render the CURRENT buffer. body 非 None 时先保存（预览即所见即所得；断行与分页见 save）。"""
         if self._current is None:
             return {'ok': False, 'error': 'no_file'}
         if body is not None:
-            saved = self.save(body, line_starts, page_starts)
+            saved = self.save(body, line_starts, page_starts, repeats)
             if not saved.get('ok'):
                 return saved
         txt = self._current

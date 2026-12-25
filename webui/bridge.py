@@ -334,15 +334,17 @@ class Bridge:
         return self._editor.load_for_pdf(pdf_path) if self._editor else {'ok': False}
 
     def editor_save(self, body: str, line_starts: Optional[list] = None,
-                    page_starts: Optional[list] = None) -> dict:
-        return self._editor.save(body, line_starts, page_starts) if self._editor else {'ok': False}
+                    page_starts: Optional[list] = None, repeats: Optional[dict] = None) -> dict:
+        return self._editor.save(body, line_starts, page_starts, repeats) if self._editor else {'ok': False}
 
     def editor_render_preview(self, body: Optional[str] = None, line_starts: Optional[list] = None,
-                              page_starts: Optional[list] = None) -> dict:
-        return self._editor.render_preview(body, line_starts, page_starts) if self._editor else {'ok': False}
+                              page_starts: Optional[list] = None, repeats: Optional[dict] = None) -> dict:
+        if self._editor is None:
+            return {'ok': False}
+        return self._editor.render_preview(body, line_starts, page_starts, repeats)
 
-    def editor_graphical_data(self, body: Optional[str] = None) -> dict:
-        return self._editor.graphical_render_data(body) if self._editor else {'ok': False}
+    def editor_graphical_data(self, body: Optional[str] = None, repeats: Optional[dict] = None) -> dict:
+        return self._editor.graphical_render_data(body, repeats) if self._editor else {'ok': False}
 
     def editor_apply_doc(self, doc: dict) -> dict:
         return self._editor.apply_doc(doc) if self._editor else {'ok': False}

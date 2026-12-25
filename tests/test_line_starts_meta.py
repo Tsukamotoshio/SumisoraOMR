@@ -4,13 +4,14 @@ from typing import cast
 
 import pytest
 
-from core.notation.jianpu import line_start_bars, parse_jianpu_ly_text
+from core.notation.jianpu import line_start_bars, parse_jianpu_ly_text, repeat_marks_from_raw
 from core.render.renderer import (
     _build_editor_header,
     parse_jianpu_meta_comment,
     parse_meta_line_starts,
     parse_meta_page_starts,
     with_meta_line_starts,
+    with_meta_repeats,
 )
 from webui.editor import EditorService, _split_header
 from webui.events import EventPusher
@@ -97,3 +98,52 @@ def test_saving_stores_the_page_starts(tmp_path):
     assert service.save(BODY, [1, 2], [2])['ok']
     head, _ = _split_header(path.read_text(encoding='utf-8'))
     assert parse_meta_page_starts(head) == [2]
+
+
+# ── 反复记号（阶段 6.2e）：模型带着它们，保存时写进同一行 ──────────────────────
+
+MARKS = {'repeat_barlines': {'1': {'start': True, 'end': False}, '2': {'start': False, 'end': True}},
+         'volta_brackets': [{'number': '1', 'first': 2, 'last': 2}]}
+
+
+def test_repeats_of_the_model_are_drawn_saved_and_read_back(tmp_path):
+    path = tmp_path / 'a.jianpu.txt'
+    path.write_text(_build_editor_header('T', voice_groups=[[0]]) + BODY, encoding='utf-8')
+    service = EditorService(cast(EventPusher, _Stub()), cast(FileWhitelist, _Stub()))
+    service.load(str(path))
+    unsaved = service.graphical_render_data(BODY, MARKS)
+    assert unsaved['renders'][0]['repeats'] == {
+        'starts': [1], 'ends': [2], 'voltas': [{'label': '1.', 'first': 2, 'last': 2}]}
+    assert 'repeats' not in service.graphical_render_data()['renders'][0]      # nothing saved yet
+    assert service.apply_doc(unsaved['doc'])['renders'][0]['repeats'] == unsaved['renders'][0]['repeats']
+
+    assert service.save(BODY, [2], None, MARKS)['ok']
+    header, body = _split_header(path.read_text(encoding='utf-8'))
+    assert body == BODY
+    assert parse_jianpu_meta_comment(header) == (
+        [[0]], {1: {'start': True, 'end': False}, 2: {'start': False, 'end': True}}, MARKS['volta_brackets'])
+    assert parse_meta_line_starts(header) == [2]
+    assert service.graphical_render_data()['renders'][0]['repeats'] == unsaved['renders'][0]['repeats']
+
+
+def test_repeats_that_did_not_change_leave_the_header_alone():
+    header = _build_editor_header('T', [[0]], {2: {'start': False, 'end': True}}, [{'number': '1', 'first': 0, 'last': 1}])
+    _, barlines, voltas = parse_jianpu_meta_comment(header)
+    assert with_meta_repeats(header, barlines, voltas) is header
+    assert with_meta_repeats('# a note\n\n', {}, []) == '# a note\n\n'
+    assert parse_jianpu_meta_comment(with_meta_repeats(header, {}, [])) == ([[0]], {}, [])
+
+
+def test_repeats_replace_a_meta_line_nothing_can_read():
+    marks = {1: {'start': False, 'end': True}}
+    header = with_meta_repeats('# a note\n#__jianpu_meta__: {broken\n\n', marks, [])
+    assert parse_jianpu_meta_comment(header) == ([], marks, [])
+    assert header.count('__jianpu_meta__') == 1
+
+
+def test_malformed_repeats_are_left_out():
+    assert repeat_marks_from_raw(None) == ({}, [])
+    assert repeat_marks_from_raw({
+        'repeat_barlines': {'x': {'start': True}, '-1': {'end': True}, '3': None, '4': {'end': True, 'start': 'no'}},
+        'volta_brackets': [7, {'number': 1, 'first': 3, 'last': 2}, {'number': 2, 'first': '1', 'last': 2}],
+    }) == ({4: {'start': False, 'end': True}}, [{'number': '2', 'first': 1, 'last': 2}])

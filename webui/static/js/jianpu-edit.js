@@ -2,9 +2,8 @@
 //
 // 纯逻辑：不碰 DOM、不碰渲染，可直接 node --test。这不是偷懒，是 B7 风险6
 // 自己开的药方——"阶段5 的撤销/重做 + 光标模型：多数编辑器死在这一步；独立于
-// 渲染先行设计；command pattern 单测覆盖"。唯一的 import 是 jianpu-lint.js 里
-// 那份力度记号白名单（6.1e）：那边同样是纯逻辑、不碰 DOM，照抄一份到这里只会
-// 多出第三处要同步的清单。
+// 渲染先行设计；command pattern 单测覆盖"。import 的两个模块
+// 同样是纯逻辑、不碰 DOM。
 //
 // 模型形状**逐字段镜像 Python 的 JianpuDoc/JianpuSection/JianpuNote**（core/config.py），
 // 连字段名的 snake_case 都照搬。这样等 5.3 真要把 JianpuDoc 通过桥传过来时，
@@ -24,6 +23,7 @@
 'use strict';
 
 import { DYNAMIC_MARKS } from './jianpu-lint.js';
+import { headerRepeats, putRepeats, shiftRepeats } from './jianpu-repeats.js';
 
 /** 渐强 '<' / 渐弱 '>'，或 '' 表示这个音符上没有起点。 */
 const HAIRPIN_STARTS = new Set(['<', '>']);
@@ -483,8 +483,10 @@ export function applyCommand(doc, cmd) {
     case 'insert_measure': {
       const section = sectionOf(doc, cmd.at);
       if (!section || cmd.at.measure > section.measures.length) return null;
+      // 反复记号按小节号存，跟着它们的音符走；撤销时按原样放回（marks）
+      const marks = putRepeats(doc, cmd.at.section, cmd.marks || shiftRepeats(doc, cmd.at, 1));
       section.measures.splice(cmd.at.measure, 0, (cmd.notes || []).map(cloneNote));
-      return { type: 'delete_measure', at: cmd.at };
+      return { type: 'delete_measure', at: cmd.at, marks };
     }
     case 'delete_measure': {
       const section = sectionOf(doc, cmd.at);
@@ -494,8 +496,16 @@ export function applyCommand(doc, cmd) {
       // 形状设计过、也没人测过。宁可拒绝这次删除，让用户看见"删不掉"，也不要
       // 造出一份没人验证过能不能正常工作的文档。
       if (section.measures.length <= 1) return null;
+      const shifted = cmd.marks || shiftRepeats(doc, cmd.at, -1);
+      if (!shifted) return null;
+      const marks = putRepeats(doc, cmd.at.section, shifted);
       const [removed] = section.measures.splice(cmd.at.measure, 1);
-      return { type: 'insert_measure', at: cmd.at, notes: removed.map(cloneNote) };
+      return { type: 'insert_measure', at: cmd.at, notes: removed.map(cloneNote), marks };
+    }
+    case 'set_repeats': {
+      const before = headerRepeats(doc);
+      Object.assign(doc, cmd.value);
+      return { type: 'set_repeats', value: before };
     }
     // ── 分段（= 声部）增删（阶段5.6d）─────────────────────────────────────
     // **命令层预留，暂不接任何界面入口**（用户已定）。放在这里是因为撤销栈的

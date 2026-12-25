@@ -11,6 +11,7 @@ import { jianpuPlayer, activeNotesAt } from './jianpu-play.js';
 import { barNumber, measureOfBar, noteValue, positionOf, soundingLength } from './jianpu-status.js';
 import { lyricCommands, printableLyric, splitLyrics, typedLyric } from './lyric-entry.js';
 import { PALETTE } from './palette.js';
+import { headerRepeats, measureInPart } from './jianpu-repeats.js';
 import { CONTEXT_MENU, SHORTCUTS, SHORTCUT_GROUPS, matchShortcut } from './shortcuts.js';
 import {
   SCORE_FONTS, NOTE_HEIGHT, PAGE_STAFF_LENGTH, FIRST_INDENT, loadScoreFonts, canPage, drawPages, printSheets,
@@ -482,7 +483,7 @@ async function edPageBreaks(text) {
   try {
     let renders = edDrawnText === text ? edRenders : null;
     if (!renders) {
-      const r = await api().editor_graphical_data(text);
+      const r = await api().editor_graphical_data(text, edHeaderMarks());
       if (!r.ok) return none;
       renders = r.renders;
     }
@@ -780,6 +781,10 @@ let edSectionIdIndex = [];      // 每个分段：data-id → 该分段音符下
 let edSelection = null;         // { section, anchor, focus }（下标闭区间，anchor 可大可小）
 let edDoc = null;               // 常驻模型（阶段5.3a 起由桥送来，事实源）
 let edHistory = null;           // 该模型上的撤销/重做栈（阶段5.1）
+
+/** The repeat marks that go into the file's header: not in the text, so sent along with it. Null: as the file has them. */
+const edHeaderMarks = () => (edDoc ? headerRepeats(edDoc) : null);
+
 // 阶段5.3b 的副作用：模型成为事实源之后，首次图形编辑会把整份文本按模型重新
 // 生成，于是解析器没收进模型的东西（整行 % 注释、原有的换行版面）就没了。
 // Python 侧拿真实序列化器实测这份文件会丢什么并回填 lossy；这里只负责在**第一次
@@ -812,7 +817,7 @@ async function edRenderGraphical({ quiet = false } = {}) {
     ph.textContent = t('w.ed.graphical_placeholder');
   }
   const text = $('ed-text').value;
-  const r = await api().editor_graphical_data(text);
+  const r = await api().editor_graphical_data(text, edHeaderMarks());
   if (seq !== edGraphicalSeq) return;  // 已有更新的一次渲染在路上，丢弃本次结果
   edParseProblem = r.ok ? '' : (r.message || r.error || '');
   if (!r.ok) {
@@ -1917,7 +1922,10 @@ async function edDeleteMeasure(at = edCurrentMeasureRef()) {
   if (section && section.measures.length === 1) { toast(t('w.ed.only_measure')); return; }
   if (!await edConfirmFirstEdit()) return;
   const kept = edSelectionMoved(at.section, at.measure, -1);
-  if (!edHistory.do({ type: 'delete_measure', at: { section: at.section, measure: at.measure } })) return;
+  if (!edHistory.do({ type: 'delete_measure', at: { section: at.section, measure: at.measure } })) {
+    toast(t('w.ed.only_in_repeat'));
+    return;
+  }
   if (edInputMode) {
     edCursor = { section: at.section, measure: at.measure, index: 0 };
     edNormalizeCursor();
@@ -2218,6 +2226,12 @@ function edBuildPalette() {
   }
 }
 
+/** Where the selection *refs* is, for marks that belong to measures (see palette.js). */
+function edWhere(refs) {
+  const at = (ref) => measureInPart(edDoc, ref.section, ref.measure);
+  return { doc: edDoc, span: { first: at(refs[0]), last: at(refs[refs.length - 1]) } };
+}
+
 /** Which marks the focus note carries, and whether there is a note to put one on. */
 function edSyncPalette() {
   if (!edPaletteOpen) return;
@@ -2225,10 +2239,11 @@ function edSyncPalette() {
   const refs = edSelectedRefs();
   const first = edModelNote(refs[0]);
   const last = edModelNote(refs[refs.length - 1]);
+  const where = note && refs.length ? edWhere(refs) : null;
   for (const [btn, item] of edPaletteItems) {
     // 用 aria-disabled 而不是 disabled：正拿着键盘焦点的按钮一 disabled，焦点就丢到页面上去了
     btn.setAttribute('aria-disabled', String(!note));
-    btn.setAttribute('aria-pressed', String(!!note && item.isOn(note, first || note, last || note)));
+    btn.setAttribute('aria-pressed', String(!!where && item.isOn(note, first || note, last || note, where)));
   }
 }
 
@@ -2244,10 +2259,16 @@ async function edApplyPaletteItem(item) {
   const picked = edSelectedRefs().map((ref) => ({ ref, note: edModelNote(ref) })).filter((p) => p.note);
   const focus = edModelNote(edFocusedRef());
   if (!picked.length || !focus) { toast(t('w.ed.pal_no_note')); return; }
+  // 正文里写着 R{ } 的谱，反复归正文管：在头部再加一份会画两遍，去也去不掉
+  if (item.of === 'measures' && edDoc.sections.some((s) => (s.repeats || []).length)) {
+    toast(t('w.ed.repeats_in_text'));
+    return;
+  }
   const { section } = picked[0].ref;
+  const where = edWhere(picked.map((p) => p.ref));
   const part = edDoc.sections[section].measures.flatMap((m, measure) => m.map((note, index) => ({ ref: noteRef(section, measure, index), note })));
-  const on = item.isOn(focus, picked[0].note, picked[picked.length - 1].note);
-  await edRunSelectionCommands(item.commands(picked, on, part), picked.map((p) => p.ref));
+  const on = item.isOn(focus, picked[0].note, picked[picked.length - 1].note, where);
+  await edRunSelectionCommands(item.commands(picked, on, part, where), picked.map((p) => p.ref));
 }
 
 /** D：把键盘焦点交给调色板（没开就先打开），落在已经亮着的记号上，否则第一个。 */
@@ -2799,9 +2820,10 @@ $('ed-open').addEventListener('click', async () => {
   edApplyLoad(r);
 });
 
-/** Clears the unsaved mark, unless the text went on changing while *text* was being saved. */
-function edMarkSaved(text, gen) {
-  if (gen === edLoadGen && $('ed-text').value === text) edSetDirty(false);
+/** Clears the unsaved mark, unless the text or the header's marks went on changing while these were being saved. */
+function edMarkSaved(text, marks, gen) {
+  const same = !marks || JSON.stringify(marks) === JSON.stringify(edHeaderMarks());
+  if (gen === edLoadGen && $('ed-text').value === text && same) edSetDirty(false);
 }
 
 async function edSave() {
@@ -2809,11 +2831,12 @@ async function edSave() {
   const gen = edLoadGen;
   const text = await edSettledText();
   if (gen !== edLoadGen) return false;
+  const marks = edHeaderMarks();
   const breaks = await edPageBreaks(text);
   if (gen !== edLoadGen) return false;   // 等待期间换了文件：这份文本不属于现在这个文件
-  const r = await api().editor_save(text, breaks.lines, breaks.pages);
+  const r = await api().editor_save(text, breaks.lines, breaks.pages, marks);
   if (r.ok) {
-    edMarkSaved(text, gen);
+    edMarkSaved(text, marks, gen);
     toast(t('w.ed.saved', { name: r.name }));
     return true;
   }
@@ -2827,11 +2850,12 @@ $('ed-render').addEventListener('click', async () => {
   const gen = edLoadGen;
   const text = await edSettledText();
   if (gen !== edLoadGen) return;
+  const marks = edHeaderMarks();
   const breaks = await edPageBreaks(text);
   if (gen !== edLoadGen) return;
-  const r = await api().editor_render_preview(text, breaks.lines, breaks.pages);
+  const r = await api().editor_render_preview(text, breaks.lines, breaks.pages, marks);
   if (!r.ok) { toast(t('w.ed.save_failed', { e: r.error || '' })); return; }
-  edMarkSaved(text, gen);   // render 内部已保存
+  edMarkSaved(text, marks, gen);   // render 内部已保存
   edShowTab('pv', { reveal: true });
   edPvView.close();
   edSyncPdfBar();
@@ -2866,7 +2890,7 @@ async function edExportAsDrawn() {
     const gen = edLoadGen;
     const body = await edSettledText();
     if (gen !== edLoadGen) return;
-    const data = await api().editor_graphical_data(body);
+    const data = await api().editor_graphical_data(body, edHeaderMarks());
     if (!data.ok) {
       toast(data.error === 'parse_error' ? t('w.ed.export_as_drawn_unreadable', { line: data.line })
         : t('w.tp.export_failed', { e: data.message || data.error || '' }), { severity: 'error' });

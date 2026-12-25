@@ -170,6 +170,22 @@ def _section_from_raw(raw: Any) -> JianpuSection:
                          repeats=repeats, opens_part=raw.get('opens_part', True) is not False)
 
 
+def repeat_marks_from_raw(raw: Any) -> tuple[dict[int, dict[str, bool]], list[dict]]:
+    """``(repeat_barlines, volta_brackets)`` from the front-end's JSON form; malformed entries are left out."""
+    raw = raw if isinstance(raw, dict) else {}
+    barlines_raw, voltas_raw = raw.get('repeat_barlines'), raw.get('volta_brackets')
+    barlines: dict[int, dict[str, bool]] = {}
+    for key, flags in (barlines_raw.items() if isinstance(barlines_raw, dict) else ()):
+        index = _as_int(key, -1)
+        if index >= 0 and isinstance(flags, dict):
+            barlines[index] = {'start': flags.get('start') is True, 'end': flags.get('end') is True}
+    voltas = [
+        {'number': str(v.get('number', '')), 'first': _as_int(v.get('first'), -1), 'last': _as_int(v.get('last'), -1)}
+        for v in (voltas_raw if isinstance(voltas_raw, list) else ()) if isinstance(v, dict)
+    ]
+    return barlines, [v for v in voltas if 0 <= v['first'] <= v['last']]
+
+
 def jianpu_doc_from_dict(raw: Any) -> JianpuDoc:
     """Rebuild a ``JianpuDoc`` from the front-end's JSON form.
 
@@ -192,6 +208,7 @@ def jianpu_doc_from_dict(raw: Any) -> JianpuDoc:
         tempo=_as_int(raw.get('tempo')),
         sections=sections,
     )
+    doc.repeat_barlines, doc.volta_brackets = repeat_marks_from_raw(raw)
     _recompute_midi(doc)
     return doc
 
