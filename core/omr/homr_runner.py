@@ -98,20 +98,29 @@ def _pdf_pages_to_png(
     """Convert all pages of a PDF to PNG files using PyMuPDF.
 
     Returns a list of PNG paths (one per page) on success, or an empty list on failure.
+
+    Kept in preference to upstream homr's own PDF support (added in 457e7c6,
+    `homr.pdf_utils.render_pdf_to_image`), decided 2026-09 during the upstream merge:
+    upstream rasterises through `pypdfium2`, which this project deliberately dropped
+    from its dependency set on 2026-08-14 once it had no remaining call sites. Adopting
+    upstream's path would re-introduce it for no gain — PyMuPDF is already a dependency
+    and is used for PDF type detection and page counting elsewhere. The fork therefore
+    imports `homr.pdf_utils` lazily (submodule commit `ef9e1fd`) so the absent
+    `pypdfium2` never breaks `import homr.main`.
     """
     try:
-        import fitz  # PyMuPDF
+        import pymupdf
     except ImportError:
-        log_message(f'[{engine_label}] PyMuPDF (fitz) 未安装，无法处理 PDF 输入。', logging.WARNING)
+        log_message(f'[{engine_label}] PyMuPDF 未安装，无法处理 PDF 输入。', logging.WARNING)
         return []
     try:
         output_dir.mkdir(parents=True, exist_ok=True)
-        doc = fitz.open(str(pdf_path))
+        doc = pymupdf.open(str(pdf_path))
         page_count = doc.page_count
         png_paths: list[Path] = []
         for i in range(page_count):
             page = doc.load_page(i)
-            mat = fitz.Matrix(2.0, 2.0)  # 2× zoom → ~144 DPI from 72 DPI base
+            mat = pymupdf.Matrix(2.0, 2.0)  # 2× zoom → ~144 DPI from 72 DPI base
             pix = page.get_pixmap(matrix=mat, alpha=False)
             png_path = output_dir / f'{pdf_path.stem}_page{i + 1}.png'
             pix.save(str(png_path))
@@ -580,6 +589,7 @@ def _run_homr_multipage_pdf(
                     selected_staff=-1,
                     transformer_use_gpu=gpu, segnet_use_gpu=gpu, coreml_encoder=False,
                     segnet_batch_size=_batch_size,
+                    title_detection=False,
                 )
 
             xml_args = homr_main.XmlGeneratorArguments(False, None, None)
@@ -776,6 +786,7 @@ def run_homr_batch(
             segnet_use_gpu=use_gpu_inference,
             coreml_encoder=False,
             segnet_batch_size=_batch_size,
+            title_detection=False,
         )
         xml_args = homr_main.XmlGeneratorArguments(False, None, None)
         mode_label = 'GPU' if use_gpu_inference else 'CPU'
@@ -807,6 +818,7 @@ def run_homr_batch(
                     segnet_use_gpu=False,
                     coreml_encoder=False,
                     segnet_batch_size=_batch_size,
+                    title_detection=False,
                 )
                 log_message('[homr] 回退到 CPU 模式重试…')
                 _run_with_heartbeat(

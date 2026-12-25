@@ -534,7 +534,7 @@ class ConversionRunner:
                     # 该 worker 剩余未出结果的文件均记为失败。注意 'error' 来自
                     # worker_main.run_worker() 最外层的 except（worker_main.py:340），
                     # 它**可以**在若干文件已经成功之后才触发——例如 MusicXML 归档那段就在
-                    # per-file try 之外。所以不能假设"未进入文件循环"：判重要查全部三个桶，
+                    # per-file try 之外。所以不能假设「未进入文件循环」：判重要查全部三个桶，
                     # 否则已成功/已回退的文件会被重新计入 failed。
                     # _total_fail 也必须按实际 append 次数累加：原先无条件 += 整块长度，
                     # 即使 dedup 一个都没加，计数照样虚高。

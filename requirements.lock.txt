@@ -25,24 +25,79 @@
 # 已删除：llama_cpp_python, diskcache, Jinja2, MarkupSafe,
 #         nvidia-cublas（无后缀）, nvidia-cuda-nvrtc（无后缀）,
 #         nvidia-cuda-runtime（无后缀）。
+#
+# 2026-08-14 依赖巡检「清理批」（本文件与 requirements.lock.directml.txt 同步改动）：
+#   移除 2 个死依赖——
+#     musicxml==1.4    全仓库（含 omr_engine/homr 子模块）零 `import musicxml`，
+#                      homr 自己的 pyproject.toml 也不依赖它；且 1.5~1.6.1 全部
+#                      声明 requires_python "<3.13"，本项目跑 3.14 根本装不上。
+#     pypdfium2==5.11.0 PDF 预览在 0.5.0 已移到前端 pdf.js，Python 侧零调用点。
+#   小版本升级 14 个：anyio / certifi / cffi / chardet / charset-normalizer /
+#     colorlog / omegaconf / packaging / pillow / protobuf / pypdf / ruff /
+#     tqdm / typing_extensions。
+#   验证：Input/image_test3.png 走 HOMR 端到端跑通，改动前后 .mid / .jianpu.txt /
+#     .source.png 逐字节一致，PDF 字节数一致；归档 MusicXML 只差 music21 每次
+#     运行随机生成的 <score-instrument id>（同环境连跑两次同样会变，与本次改动无关）。
+#   （其中 anyio / pypdf 稍后又被下面的「PDF 库整理批」整个移除——升级时还没查到
+#     它们其实无人使用。）
+#
+# 2026-08-14 依赖巡检「PDF 库整理批」（同样两份 lock 同步）：
+#   PyMuPDF 1.27.2.3 → 1.28.2，并把代码里的 `import fitz` 全部改成 `import pymupdf`
+#   （1.28 起 fitz 别名会在 stdout 上打弃用警告）。spec 的 collect_all 也从 'fitz'
+#   改成 'pymupdf'——实测前者只收到 4 个 data、0 个 binary，后者才带上 mupdfcpp64.dll。
+#
+#   再移除 8 个无人使用的包：
+#     pypdf            唯一调用点 _overlay_cjk_title_on_staff_pdf() 自 a88e012
+#                      (2026-05-08，改用 LilyPond \markup 注入标题) 起就没有调用者，
+#                      本次连函数一起删除。
+#     httpx / httpcore / h11 / anyio / msgpack / oauthlib / repath
+#                      全是 Flet 的传递依赖残留：Flet 在 0.5.0 被 pywebview 取代，
+#                      但当时的 lock 是从仍装着 flet 的 venv `pip freeze` 出来的，
+#                      于是它的下游被一并冻了进来。用「从一手 import 出发做可达性
+#                      闭包」的方式扫出来的，本仓库任何地方都不 import 它们。
+#   验证：卸掉这 8 个后，core/webui/gui 全部 50 个模块 import 无一失败；
+#     `python -m webui.main --selftest` 全项通过（含 500 条事件洪泛门）；
+#     pytest 46 passed；PDF 输入走 AUTO→Audiveris 端到端转换成功。
+#
+# 2026-08-15 v0.5.2 发版准备时发现本文件有一个**结构性盲区**：音频识别栈
+#   （torch / librosa / numba / piano_transcription_inference 等）按 requirements.txt
+#   的说明手工安装、**不在本锁定内**，所以任何"从我们自己 import 的包出发做
+#   可达性分析"或"在没装音频栈的环境里 freeze"的做法，都看不见它的约束。
+#   由此产生过三处错误，均已在本次修正：
+#     msgpack==1.2.1   2026-08-14「PDF 库整理批」把它当作 Flet 遗留传递依赖删掉了。
+#                      它同时也是 librosa 的硬依赖：删掉后 librosa.load /
+#                      resample / beat_track 全部 ModuleNotFoundError，音频转简谱
+#                      整条路径不可用。因为 librosa 用 lazy_loader 延迟导入，
+#                      `import librosa` 仍然成功，故障要到真正转录时才爆。
+#     numpy==2.4.6     此前钉 2.5.0，而 numba 0.66.0 硬要求 numpy<2.5
+#                      （`import numba` 直接 ImportError）。在装了音频栈的机器上
+#                      pip 会把 numpy 悄悄降级，锁定形同虚设。
+#     setuptools==81.0.0  此前钉 82.0.1，torch 2.12.1 要求 setuptools<82。
+#   教训：改动本文件后，除了在干净 venv 复现，还必须在**装了音频栈的** venv 里
+#   跑一次 `pip check`——那是唯一能暴露这类冲突的地方。
+#
+# 2026-10-21 安全更新：certifi 2026.7.22 → 2026.10.19（本文件与
+#   requirements.lock.directml.txt 同步）。eMudhra（emSign）8 个中间 CA 私钥因
+#   密钥生成熵不足被攻破，certifi 2026.10.19 随 Mozilla NSS 移除了其上级根
+#   emSign ECC Root CA - G3。打包版会把 certifi 的 cacert.pem 内置并经
+#   REQUESTS_CA_BUNDLE 交给 requests（见 SumisoraOMR.spec / core/app/startup.py），
+#   即使 truststore 生效，旧包里的这张根也仍会被额外信任，所以必须升级。
+#   仅证书数据变化，无代码改动；本项目的下载源（ModelScope / GitHub / Zenodo）
+#   均不走 emSign 证书链，不受移除影响。
 altgraph==0.17.5
 antlr4-python3-runtime==4.9.3
-anyio==4.13.0
 bottle==0.13.4
-certifi==2026.5.20
-cffi==2.1.0
-chardet==7.4.3
-charset-normalizer==3.4.7
+certifi==2026.10.19
+cffi==2.1.1
+chardet==7.5.1
+charset-normalizer==3.5.0
 clr_loader==0.3.1
 colorama==0.4.6
-colorlog==6.10.1
+colorlog==6.12.0
 contourpy==1.3.3
 cycler==0.12.1
 flatbuffers==25.12.19
 fonttools==4.63.0
-h11==0.16.0
-httpcore==1.0.9
-httpx==0.28.1
 idna==3.18
 iniconfig==2.3.0
 joblib==1.5.3
@@ -54,31 +109,27 @@ mdurl==0.1.2
 more-itertools==11.1.0
 msgpack==1.2.1
 music21==10.5.0
-musicxml==1.4
-numpy==2.5.0
+numpy==2.4.6
 nvidia-cublas-cu12==12.9.2.10
 nvidia-cuda-nvrtc-cu12==12.9.86
 nvidia-cuda-runtime-cu12==12.9.79
-oauthlib==3.3.1
-omegaconf==2.3.0
+omegaconf==2.3.1
 onnxruntime-gpu==1.26.0
 opencv-python-headless==4.13.0.92
 opencv-python==4.13.0.92
-packaging==26.2
+packaging==26.3
 pefile==2024.8.26
-pillow==12.2.0
+pillow==12.3.0
 pluggy==1.6.0
-protobuf==7.35.0
+protobuf==7.35.1
 proxy_tools==0.1.0
 pyclipper==1.4.0
 pycparser==3.0
 Pygments==2.20.0
 pyinstaller-hooks-contrib==2026.5
 pyinstaller==6.20.0
-PyMuPDF==1.27.2.3
+PyMuPDF==1.28.2
 pyparsing==3.3.2
-pypdf==6.14.2
-pypdfium2==5.11.0
 pytest==9.1.1
 python-dateutil==2.9.0.post0
 pythonnet==3.1.0
@@ -86,16 +137,15 @@ pywebview==6.2.1
 pywin32-ctypes==0.2.3
 PyYAML==6.0.3
 rapidocr==3.8.1
-repath==0.9.0
 reportlab==5.0.0
 requests==2.34.2
 rich==15.0.0
-ruff==0.15.20
-setuptools==82.0.1
+ruff==0.16.3
+setuptools==81.0.0
 shapely==2.1.2
 six==1.17.0
-tqdm==4.68.1
+tqdm==4.70.0
 truststore==0.10.4
-typing_extensions==4.15.0
+typing_extensions==4.16.0
 urllib3==2.7.0
 webcolors==25.10.0

@@ -1,6 +1,6 @@
 {
   "name": "sumisora-omr-webui",
-  "version": "0.5.1",
+  "version": "0.5.3",
   "private": true,
   "description": "Dev toolchain: JS lint + tests for webui/static/js (no bundler — the front-end ships ES modules directly, see CLAUDE.md), plus a pinned pyright for the Python type-check CI gate (P2-1).",
   "type": "module",
@@ -11,8 +11,8 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
-    "eslint": "^10.8.0",
-    "globals": "^17.8.0",
-    "pyright": "^1.1.411"
+    "eslint": "^10.8.1",
+    "globals": "^17.11.0",
+    "pyright": "^1.1.412"
   }
 }

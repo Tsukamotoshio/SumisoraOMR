@@ -24,10 +24,27 @@
      同声部无装饰:         +1
      第二音符有装饰/动态:   -3
      beam 组边界:         -2
-     完全无曲线证据:       -6（a 无 slurStart 且 b 无 slurStop —— 模型没看到
-                              任何曲线；相邻同音重复音远多于漏检的延音线）
-     单侧曲线:             0（换行悬挂或半漏检，不加分不扣分）
+     无起点曲线证据:       -6（a 无 slurStart —— 模型没看到从 a 出发的曲线；
+                              相邻同音重复音远多于漏检的延音线。b 上单独的
+                              slurStop 不算证据：那条曲线起点在别处，如倚音短弧）
+     仅 a 有 slurStart:    0（换行悬挂或半漏检，不加分不扣分）
+     装饰音不参与候选。
      阈值: score>=2 → tie; score<=-2 → no_tie; else → ambiguous（保守不写）
+
+与 homr 上游的职责划分（2026-09，合并上游 457e7c6 之后）
+------------------------------------------------------
+上游 `music_xml_generator.convert_ties()` 现在在**生成阶段**就把"连接同声部相邻
+同音高两音"的曲线改写成延音线，并移除该 slur。因此本模块的规则 E 在 Homr 路径上
+已**自然休眠**——它的前提（a 有 slurStart 且 b 有 slurStop）被上游消耗掉了，
+改由规则 A（已存在显式 tie）接手，`_add_tie_to_note` 的幂等判断保证不会写重复。
+
+**不要因此删除规则 E 和启发式层。** 理由：
+  - 上游只在它自己的事件分组口径下转换；被它拒绝的曲线（非相邻事件、跨谱表/声部
+    键不同、和弦音高不匹配）仍然只有规则 E 能救。
+  - 换模型、回退 submodule pin、或上游改掉 convert_ties，这里就是唯一退路。
+没有加"上游跑过就关掉规则 E"的开关，因为那会在零实测收益的前提下砍掉上述覆盖面；
+改为在规则 E 真的命中时打 INFO 日志（见 `reconstruct_ties_in_musicxml` 末尾），
+让分歧变成可见证据而不是静默差异。
 
 公开 API
 --------
@@ -74,11 +91,12 @@ _W_BEAM_BOUNDARY   = -2   # beam 组边界（独立发音证据）
 # 必然输出曲线。因此"两端都没有任何曲线"是强负证据：相邻同音高重复音
 # （伴奏音型、旋律重复音）在真实谱面中远多于被模型漏检的延音线。
 # -6 使无曲线对即使集齐全部正向证据（跨小节+时值对齐+无装饰 = +6）也无法
-# 过阈——启发式层实际只对"单侧曲线"对（换行悬挂/半漏检）保留判定能力。
+# 过阈——启发式层实际只对"a 有 slurStart、b 无 slurStop"的对（换行悬挂/半漏检）
+# 保留判定能力。下面的评测数字是 2026-10 收紧之前（b 单侧 slurStop 也算中性）测的。
 # 金样退化评测（Audiveris 金样 tie→slur，9 个真实谱面）：
 #   -6: 曲线全检出 P=1.000 R=0.930；70% 检出 P=1.000 R=0.814
 #   -4: 曲线全检出 P=0.748（同音重复音被误连），旧算法 P=0.448
-_W_NO_CURVE        = -6   # a 无 slurStart 且 b 无 slurStop（模型未看到曲线）
+_W_NO_CURVE        = -6   # a 无 slurStart（模型未看到从 a 出发的曲线）
 
 _THRESHOLD_TIE     =  2   # score >= 2 → 必然延音
 _THRESHOLD_NON_TIE = -2   # score <= -2 → 必然非延音
@@ -196,6 +214,10 @@ def _parse_score(root: ET.Element, ns: str) -> list[_NoteNode]:
                         cumulative_tick += duration_ticks
 
                     if is_rest:
+                        continue
+                    # 装饰音不占时值、也不会是延音线的一端；它和主音同 tick，
+                    # 留在候选里会打乱同音高组内的相邻关系。
+                    if child.find(f'{ns}grace') is not None:
                         continue
 
                     pitch_e = child.find(f'{ns}pitch')
@@ -352,10 +374,13 @@ def _heuristic_score(a: _NoteNode, b: _NoteNode) -> float:
     if a.beam_end and b.beam_begin:
         score += _W_BEAM_BOUNDARY
 
-    # 完全无曲线证据：模型没在这对音符上画任何曲线（强负证据）。
-    # 单侧曲线（仅 a.slurStart 或仅 b.slurStop）保持中性：可能是换行处
-    # 悬挂的半条延音线，也可能是乐句连奏线的一端，证据不足不加不减。
-    if not a.has_slur_start and not b.has_slur_stop:
+    # 没有从 a 出发的曲线：模型没在 a 上看到延音线的起点（强负证据）。
+    # 只有 a.slurStart（b 无 slurStop）保持中性：可能是换行处悬挂的半条延音线。
+    # 只有 b.slurStop 不算证据：终点落在 b 的曲线起点在别处——装饰音连到主音的
+    # 短弧、或从更早音符开始的乐句线。以前它也算中性，音乐的瞬间里 5 对
+    # "各带倚音、重新发音的同音高音符"因此被连成延音线，21 份样例中
+    # 启发式层的命中全是这一类。
+    if not a.has_slur_start:
         score += _W_NO_CURVE
 
     return score
@@ -413,20 +438,37 @@ def _remove_slur_from_note(note_elem: ET.Element, slur_type: str, ns: str) -> No
             return
 
 
-def _add_tie_to_note(note_elem: ET.Element, tie_type: str, ns: str) -> None:
-    """为 <note> 元素添加 <tie type="..."/> 及 <notations><tied type="..."/>。"""
-    if _has_tie_elem(note_elem, tie_type, ns):
-        return  # 已存在，跳过
+# <note> 的子元素顺序由 MusicXML DTD 固定，<tie> 只能落在一个位置：
+#   普通音符  (pitch|rest|unpitched), duration, tie*, instrument*, ..., staff?, notations*
+#   装饰音    grace, (pitch|rest|unpitched), tie*        ← 装饰音没有 <duration>
+# 放在 <notations> 之前（即 <staff> 之后）是无效顺序——2026-09 与上游对比时发现，
+# 上游 music_xml_generator.add_tie 插在 <duration> 之后，我们插在 <staff> 之后，
+# 同样的延音线在两边位置不同。走 music21 重序列化的文件会被动修正，直接输出的不会。
+_TIE_PRECEDING = ('duration', 'unpitched', 'rest', 'pitch', 'chord', 'grace')
 
-    # 找到 <notations> 的插入位置（<tie> 应位于 <notations> 之前）
-    children_tags = [_local(c.tag) for c in note_elem]
-    tie_elem = ET.Element(f'{ns}tie')
-    tie_elem.set('type', tie_type)
-    try:
-        ins = children_tags.index('notations')
-        note_elem.insert(ins, tie_elem)
-    except ValueError:
-        note_elem.append(tie_elem)
+
+def _tie_insert_index(note_elem: ET.Element) -> int:
+    """<tie> 的合法插入下标：紧跟 <duration>，装饰音则紧跟 full-note 元素。"""
+    tags = [_local(c.tag) for c in note_elem]
+    for name in _TIE_PRECEDING:
+        if name in tags:
+            return tags.index(name) + 1
+    return 0
+
+
+def _add_tie_to_note(note_elem: ET.Element, tie_type: str, ns: str) -> bool:
+    """为 <note> 元素添加 <tie type="..."/> 及 <notations><tied type="..."/>。
+
+    返回是否真的写入了元素——调用方据此统计"新增了多少对"。两者独立判断：
+    输入里可能已有 <tie> 而缺 <tied>（或反之），那仍然算一次写入。
+    """
+    wrote = False
+
+    if not _has_tie_elem(note_elem, tie_type, ns):
+        tie_elem = ET.Element(f'{ns}tie')
+        tie_elem.set('type', tie_type)
+        note_elem.insert(_tie_insert_index(note_elem), tie_elem)
+        wrote = True
 
     # 在 <notations> 内添加 <tied>
     if not _has_tied_in_notations(note_elem, tie_type, ns):
@@ -436,6 +478,9 @@ def _add_tie_to_note(note_elem: ET.Element, tie_type: str, ns: str) -> None:
         tied_elem = ET.Element(f'{ns}tied')
         tied_elem.set('type', tie_type)
         notations_e.insert(0, tied_elem)
+        wrote = True
+
+    return wrote
 
 
 # ─── 公开 API ─────────────────────────────────────────────────────────────────
@@ -462,7 +507,12 @@ def reconstruct_ties_in_musicxml(xml_path: Path) -> int:
     for n in notes:
         groups[(n.part_id, n.voice_id, n.pitch_midi)].append(n)
 
+    # tie_count 只数真正写进文件的对；decided 数判定为延音的对（两者可以差很多：
+    # 输入已带完整 tie 时判定照样成立，但没有任何元素需要写）。返回值与日志都用
+    # tie_count——以前用的是判定数，对已重建过的输入会虚报。
     tie_count = 0
+    decided = 0
+    slur_derived = 0
     for group_notes in groups.values():
         group_notes.sort(key=lambda n: n.start_tick)
         for i in range(len(group_notes) - 1):
@@ -479,23 +529,43 @@ def reconstruct_ties_in_musicxml(xml_path: Path) -> int:
             decision = _decide(a, b)
 
             if decision is TieDecision.DEFINITE_TIE:
-                _add_tie_to_note(a.element, 'start', ns)
-                _add_tie_to_note(b.element, 'stop',  ns)
+                wrote_start = _add_tie_to_note(a.element, 'start', ns)
+                wrote_stop = _add_tie_to_note(b.element, 'stop',  ns)
+                decided += 1
                 # 规则 E 命中时曲线本体就是延音线，移除这对 slur，
                 # 避免渲染时曲线与延音线重叠（双弧线）
                 if a.has_slur_start and b.has_slur_stop:
                     _remove_slur_from_note(a.element, 'start', ns)
                     _remove_slur_from_note(b.element, 'stop',  ns)
-                tie_count += 1
-                LOGGER.debug(
-                    'reconstruct_ties: 写入 tie midi=%d tick=%d→%d',
-                    a.pitch_midi, a.start_tick, b.start_tick,
-                )
+                    slur_derived += 1
+                if wrote_start or wrote_stop:
+                    tie_count += 1
+                    LOGGER.debug(
+                        'reconstruct_ties: 写入 tie midi=%d tick=%d→%d',
+                        a.pitch_midi, a.start_tick, b.start_tick,
+                    )
             elif decision is TieDecision.AMBIGUOUS:
                 LOGGER.debug(
                     'reconstruct_ties: AMBIGUOUS midi=%d tick=%d→%d（跳过）',
                     a.pitch_midi, a.start_tick, b.start_tick,
                 )
+
+    if decided and not tie_count:
+        LOGGER.debug(
+            'reconstruct_ties: %s 判定 %d 对延音线，均已存在，未写入',
+            xml_path.name, decided,
+        )
+
+    if slur_derived:
+        # 合并 homr 上游 457e7c6 之后，曲线→延音线的转换由上游
+        # music_xml_generator.convert_ties 在生成阶段完成，并会移除该 slur，
+        # 所以这里再看到成对 slur 意味着上游判定不成立而我们判定成立。
+        # 2026-09 的 14 份金样实测为 0 次；若日志里出现，说明两边口径开始分歧，
+        # 值得拿该样本对比一次，而不是默默走我们这条路。
+        LOGGER.info(
+            'reconstruct_ties: %s 有 %d 对延音线由成对 slur 推出（上游未转换）',
+            xml_path.name, slur_derived,
+        )
 
     if tie_count > 0:
         tree.write(str(xml_path), encoding='unicode', xml_declaration=True)

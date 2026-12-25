@@ -5,10 +5,24 @@ import certifi
 import os
 
 
+# 运行时永远用不到、却可能躺在工作树里的东西。collect_tree 会把目录下的一切都打包，
+# 0.5.2 就因此把一个未跟踪的 JianpuRender 工作副本（图形编辑器分支的 submodule）连同
+# 16761 个 node_modules 文件（约 118 MB）一起发了出去；submodule 的 .git 指针文件同理。
+# 只排除这两类，不排除整个 jianpu-render：图形编辑器分支运行时要用它的 dist/。
+_NEVER_SHIP_DIRS = {'node_modules', '.git'}
+_NEVER_SHIP_FILES = {'.git'}   # submodule 里的 .git 是一个指向 gitdir 的文件
+
+
 def collect_tree(source, prefix):
-    """Recursively collect files from a directory tree into PyInstaller datas."""
-    for root, _, files in os.walk(source):
+    """Recursively collect files from a directory tree into PyInstaller datas.
+
+    Skips `node_modules` and git metadata, which are never runtime assets.
+    """
+    for root, dirs, files in os.walk(source):
+        dirs[:] = [d for d in dirs if d not in _NEVER_SHIP_DIRS]
         for file in files:
+            if file in _NEVER_SHIP_FILES:
+                continue
             src = os.path.join(root, file)
             rel_root = os.path.relpath(root, source)
             dest = prefix if rel_root == '.' else os.path.join(prefix, rel_root).replace('\\', '/')
@@ -57,7 +71,13 @@ onnx_binaries = [item for item in onnx_binaries if not _is_cuda_item(item)]
 datas += onnx_datas; binaries += onnx_binaries; hiddenimports += onnx_hidden
 
 # ── PyMuPDF（PDF → 图片转换，图片输入预处理使用）────────────────────────
-tmp_ret = collect_all('fitz')
+# 收集 'pymupdf' 而不是旧的 'fitz' 别名：1.28 起 `import fitz` 会打弃用警告，代码已
+# 全部改用 pymupdf。打包上这也更正确——实测 collect_all('fitz') 只拿到 4 个 data、
+# **0 个 binary**（fitz 现在只是个转发 __init__.py），而 collect_all('pymupdf') 拿到
+# 109 个 data + mupdfcpp64.dll。此前之所以没出问题，是 PyInstaller 静态分析顺着
+# fitz/__init__.py 的 `from pymupdf import *` 把真正的包捎带收进来了；直接收
+# pymupdf 就不再依赖这条间接路径。
+tmp_ret = collect_all('pymupdf')
 datas += tmp_ret[0]; binaries += tmp_ret[1]; hiddenimports += tmp_ret[2]
 
 # ── Pillow（PIL，图像处理 / 二值化 / 质量评分）────────────────────────────
@@ -85,12 +105,13 @@ if os.path.isdir(r'omr_engine\homr'):
     # HOMR Python package is bundled; .onnx weights are intentionally excluded
     # (see the _is_homr_onnx filter below) and downloaded on demand at runtime
     # by core.omr.homr_downloader into <app_base_dir>/models/.
-    # homr runtime deps: rapidocr (with its own ONNX models) and musicxml are
-    # not found by PyInstaller static analysis because homr is collected as data,
-    # so they must be declared explicitly here.
+    # homr runtime dep: rapidocr (with its own ONNX models) is not found by
+    # PyInstaller static analysis because homr is collected as data, so it must
+    # be declared explicitly here.
+    # 这里曾经还有一个 collect_all('musicxml')，但全仓库（含 homr 子模块）没有
+    # 任何 `import musicxml`，homr 的 pyproject.toml 也不依赖它——纯属误加，
+    # 连同 requirements 里的钉版一起移除。
     tmp_ret = collect_all('rapidocr')
-    datas += tmp_ret[0]; binaries += tmp_ret[1]; hiddenimports += tmp_ret[2]
-    tmp_ret = collect_all('musicxml')
     datas += tmp_ret[0]; binaries += tmp_ret[1]; hiddenimports += tmp_ret[2]
 
 # ── OpenCV（图像处理依赖）────────────────────────────────────────────

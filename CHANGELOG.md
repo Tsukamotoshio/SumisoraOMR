@@ -5,6 +5,249 @@ All notable changes to SumisoraOMR are documented here. Format follows
 `APP_VERSION` in `core/config.py` (the single source of truth — run
 `python scripts/sync_version.py` after bumping it).
 
+## [Unreleased]
+
+### Security
+- **Bundled CA certificates updated (certifi 2026.7.22 → 2026.10.19).** After
+  the private keys of eight eMudhra (emSign) intermediate CAs were found to be
+  recoverable, certifi dropped their root, emSign ECC Root CA - G3. Packaged
+  builds ship certifi's bundle and hand it to requests, so the old bundle kept
+  that root trusted even with the OS trust store active. None of the model
+  download sources (ModelScope, GitHub, Zenodo) use an emSign chain, so
+  downloads are unaffected, and downloaded weights were already SHA256-checked.
+
+## [0.5.3] - 2026-09-29
+
+Recognition-quality work on the HOMR engine, which moves to upstream's latest
+commits and to its new transformer model 465; plus security updates to the
+bundled pdf.js and JDK, and an installer that no longer assumes a D: drive.
+
+### Changed
+- **HOMR upgraded to upstream homr through `93e17ba`, with transformer model
+  465** (v0.7.0 plus its post-release commits). Taken in two steps, each
+  measured by converting all 21 sample inputs before and after, and neither
+  crashed on any of them:
+  - Through `457e7c6`, still on model 426: the engine now decides for itself
+    which curves are ties, at the point where it still knows which notehead
+    each curve touched. 5 of 21 outputs changed, all for the better (see the
+    two tie and multi-staff entries under Fixed); the other 16 were
+    byte-identical.
+  - Model 465 through `93e17ba`: stray mid-score time-signature changes such as
+    `12/16` and `16/16`, which 426 invented on 3 of the 21 inputs, are gone, and
+    first/second-ending brackets are now read where 426 missed them. Bar counts
+    shift on about half the inputs as the model reads rests differently. 465 can
+    also give one staff two voices, but none of the 21 inputs came out with a
+    different voice layout, so that part is not yet exercised. The new weights
+    are fetched on first use and are mirrored on ModelScope as well as GitHub.
+- **The audio-to-jianpu install instructions now list `audioread` and
+  `pretty_midi`.** Following the documented install in a fresh environment left
+  audio transcription unusable: librosa 1.0 stopped pulling in `audioread`,
+  which piano_transcription_inference imports without declaring, and
+  `pretty_midi` was only ever present if installed by hand. A missing package
+  is now reported up front with the install hint, instead of as a bare error
+  after the model has already spent half a minute on inference.
+- **noteDigger updated to upstream `006a515`.** Carries a fix for MIDI export
+  from a score whose time signature has a denominator other than 4, where the
+  written tempo was wrong — that MIDI is the input to this project's
+  noteDigger-to-jianpu path.
+
+### Fixed
+- **HOMR could crash while writing MusicXML** for a chord whose notes had
+  durations with different denominators: the shared division ignored them, a
+  duration truncated to zero, and the MusicXML writer rejected it. Also fixed
+  upstream: multi-measure rests came out with the wrong duration.
+- **Ties were silently disappearing from some scores.** HOMR is trained to emit
+  ties and slurs as one class, so a tie arrives as a curve; the curve carried no
+  pairing number, and music21 discards a curve it cannot pair up. On one sample
+  five ties vanished that way — the notes were right, the held note was not.
+  Upstream now resolves the curve into a tie before music21 ever sees it, so it
+  survives. On three further samples a curve joining two notes of the same pitch
+  is now read as the tie it almost certainly is (8 more ties across them) rather
+  than drawn as a phrase mark.
+- **Multi-staff scores grew a part made almost entirely of rests.** On a
+  two-staff canon, notes that belonged on the real staves were split off into a
+  trailing voice group of `0 - -` bars with a few notes scattered through it.
+  Upstream's staff detection fix folds them back where they belong: four voice
+  groups become three, and the 163 notes that included those duplicates become
+  158. Checked against the source by eye before accepting.
+- **Scores with a repeat mark and a volta produced no MIDI at all.** music21
+  expands repeats before writing MIDI and refuses a set it cannot resolve, which
+  killed the export outright — the jianpu PDF appeared, the `.mid` silently did
+  not. 4 of 40 archived scores were affected. A closing repeat alone is fine and
+  a volta alone is fine; only a volta following the repeat fails, and OMR reads
+  those two far more reliably than the opening `|:` that would balance them. The
+  export now retries with the repeat marks dropped, so the MIDI plays straight
+  through while the PDF still shows the repeats. Inventing the missing `|:`
+  instead was rejected: OMR's repeat marks are often wrong (one sample has one on
+  two adjacent measures), and a section repeated that was never marked sounds
+  deliberate, where playing straight through is audibly checkable against the
+  score. Verified across all 40: 36 byte-identical, 4 newly exportable, none
+  lost or altered.
+- **HOMR wrote `<voice>` in a position MusicXML does not allow**, after
+  `<time-modification>` instead of between `<duration>` and `<type>`. Fixed in
+  the fork. On two sample scores 67 and 234 notes were affected; jianpu and MIDI
+  output is byte-identical either way, and a score that passes through music21 was
+  already being silently renormalised, so only the archived copy changes.
+- **Archived MusicXML was invalid in three ways**, all in the copy kept for the
+  transposer — the jianpu and MIDI output was never affected. Seven scores
+  carried a second, empty `<work-title>`; eleven placed `<work>` after
+  `<movement-title>`, which the format does not allow; and reconstructed ties
+  wrote their `<tie>` element after `<staff>` instead of directly after
+  `<duration>`, the one position the format permits.
+- **A crashing parallel worker re-counted files that had already finished.** The
+  attribution check compared a filename against a list of result dictionaries,
+  which never matches, so every file in a dead worker's chunk was counted as
+  failed even when it had already reported success — and the error branch added
+  the whole chunk's size to the failure total unconditionally. Batch totals now
+  reflect what actually happened.
+- **The installer defaulted to `D:\SumisoraOMR` even on machines without a D:
+  drive**, and nothing stopped a user from picking `C:\Program Files` instead.
+  The app keeps its inputs, outputs, models and settings inside its own install
+  directory and installs without administrator rights, so a Program Files
+  install could not write any of them and misbehaved in many small ways. The
+  default is now `D:\SumisoraOMR` only when D: is a local fixed disk with room
+  and write access, falling back to `C:\SumisoraOMR`, then to the per-user
+  programs folder; Program Files, the Windows directory and bare drive roots
+  are refused with an explanation.
+- **Upgrading moved the install to `D:\SumisoraOMR` regardless of where the
+  previous version lived, and could lose user data doing so.** An upgrade now
+  stays in the existing location unless that location is unusable. When it
+  does move, the migration now carries over the jianpu editor workspace, the
+  MusicXML archive the transposer reads, downloaded models and UI settings —
+  previously only Input, Output and the conversion history were copied before
+  the old directory was deleted. That delete also no longer runs when the old
+  location is a drive root or contains the new one.
+
+### Security
+- **setuptools 70.2.0 → 81.0.0** in both lock files, clearing
+  GHSA-5rjg-fvgr-3xxf (HIGH, path traversal). The usable window is
+  `78.1.1 <= x < 82`: below that the advisory stands, and at 82 torch 2.12.1
+  stops resolving.
+- **pdf.js 6.1.200 → 6.3.289**, clearing CVE-2026-16633 (HIGH): opening a
+  crafted PDF could run arbitrary JavaScript in the page. That page is the one
+  holding the bridge into the Python side, and user-supplied PDFs do reach
+  pdf.js — the jianpu editor's reference pane opens the score's source file
+  directly. The preview uses only pdf.js's core API, not the viewer whose
+  scripting the advisory names, so exposure was probably limited, but the page
+  sets no CSP either, so nothing else stood in the way. Verified as a drop-in:
+  the old and new builds render the same pages to identical canvases.
+- **Bundled JDK: Temurin 25.0.2 → 25.0.4.1**, picking up the April and July
+  2026 quarterly Java security updates. This is the runtime Audiveris uses to
+  read user-supplied scores. Same module set as before; an end-to-end Audiveris
+  conversion completes on it.
+- Checked and not applicable: setuptools CVE-2026-59890 affects only sdist
+  builds on macOS, and torch CVE-2025-3000 only `torch.jit.script`, which
+  neither this project nor the audio libraries it ships call.
+
+### Known issues
+- **A repeat written as `:|` with first/second endings but no opening `|:`
+  plays straight through in the MIDI**, sounding both endings in turn. Scores
+  conventionally omit `|:` when the repeat goes back to the start, but the
+  MIDI export cannot expand that shape and falls back to dropping the repeats;
+  the jianpu PDF still shows them. Model 465 reads endings that 426 missed, so
+  this now affects 6 of the 21 sample inputs rather than 4.
+- **A multi-measure rest counts as a single bar** in the jianpu output and the
+  MIDI, so the other bars of rest it stands for are missing. This predates
+  model 465.
+
+## [0.5.2] - 2026-08-15
+
+Fidelity and hardening release: lyrics reach the jianpu output, Audiveris
+moves to 5.11.0, and the jianpu editor stops silently dropping repeat
+barlines and merged voices on re-render. Underneath, the dependency set was
+audited end to end and the CI gates were widened to type-checking and the
+JavaScript front-end.
+
+### Added
+- **Lyrics are emitted into the jianpu score.** `JianpuNote` now carries
+  per-note lyrics from music21's `Lyric` objects, and the generated jianpu-ly
+  text uses native `L:` / `H:` lines, so LilyPond aligns syllables to notes
+  instead of gluing a text block under the staff. Real scores do not tag every
+  note, so untagged notes emit LilyPond's `_` skip token to keep later
+  syllables on the right note; a CJK (`H:`) verse containing a gap is dropped
+  with a log line instead, since jianpu-ly's hanzi-spacing pass strips a
+  bare `_`.
+
+### Changed
+- **Audiveris 5.10.2 → 5.11.0.** A/B'd on three vector PDFs, the input class
+  this project actually aims Audiveris at, after confirming both versions are
+  deterministic across repeated runs. Whole bars of melody that 5.10.2 dropped
+  are recovered, spurious empty bars disappear, and more dynamics, tenuto
+  marks and volta endings are read; the cost is one sixteenth note lost on one
+  score. A newly-detected triplet renders as padded sixteenths — that is our
+  own gap, since the jianpu converter has no time-modification handling yet.
+  The JDK floor does not move; it is 25 on both sides.
+- **A failed upscale is now reported as an error rather than a warning.**
+  When neither Real-ESRGAN nor waifu2x can run, the log says so explicitly and
+  names both engines, plus a once-per-process hint distinguishing "no
+  executable found" from "found it, the run failed". The old fallback chain
+  logged one mild warning per engine, and the first line read as though the
+  second engine had taken over — so a machine missing both binaries silently
+  converted every score from the un-upscaled image.
+- **PyMuPDF 1.27.2.3 → 1.28.2**, with every call site renamed from the
+  deprecated `fitz` alias to `pymupdf`. The alias prints a deprecation warning
+  on stdout as of 1.28; the worker's JSON IPC was never at risk, but it did put
+  one spurious line in the GUI log panel per worker start.
+- Both READMEs now state the real prerequisites: **JDK 25+** (not 17+, which
+  `find_java_executable()` rejects) and **Python 3.12-3.14** (not 3.10+, which
+  `requirements.lock.txt` does not resolve on).
+
+### Fixed
+- **The jianpu editor dropped repeat barlines and merged voices on
+  re-render.** Both are computed from the MusicXML score, which the editor
+  never sees — it only has the saved `.jianpu.txt` — so opening a multi-voice
+  or repeat-containing score, changing nothing and hitting render silently
+  stripped repeat marks and flattened merged voices onto separate staves. The
+  main pipeline now persists both into a `#__jianpu_meta__` header line that
+  the editor parses back and replays.
+- **Uncaught exceptions failed silently.** The crash-log-and-notify safety net
+  (`sys.excepthook` / `threading.excepthook`) was lost when `app.py` was
+  deleted in the 0.5.0 rewrite and never reinstated in `webui/main.py`.
+  Main-thread exceptions now log at CRITICAL and raise a native dialog;
+  background-thread exceptions log at ERROR without one, to avoid a dialog
+  storm from a single misbehaving worker thread.
+- **Neither lock file was reproducible.** `requirements.lock.directml.txt`
+  never pinned `sympy` / `mpmath`, which `onnxruntime-directml` requires
+  outright while `onnxruntime-gpu` puts them behind an optional extra — so
+  they were absent from the venv the DirectML lock was derived from. Both
+  locks additionally disagreed with the audio-transcription stack, which is
+  installed by hand per `requirements.txt` and deliberately absent from them:
+  `numpy` was pinned at 2.5.0 where numba requires `<2.5`, and `setuptools` at
+  82.0.1 where torch requires `<82`, so pip quietly resolved around the lock on
+  any machine that had the stack. All four pins corrected, and the lock headers
+  now record that these files cannot be derived purely mechanically and that
+  dependency changes need a `pip check` in a venv that *has* the audio stack.
+
+### Internal
+- **Dependency audit across the whole manifest.** Dropped `musicxml` (no
+  import anywhere, and unupgradable — 1.5 through 1.6.1 all cap at Python
+  <3.13), `pypdfium2` (zero call sites since 0.5.0 moved PDF preview to pdf.js
+  in the WebView), `pypdf` (its only caller was a dead CJK-title overlay
+  superseded by LilyPond `\markup` injection), and six Flet-era transitive
+  packages that `pip freeze` had carried into the lock after Flet was removed.
+  14 patch/minor bumps alongside; a JS devDependency refresh clears a
+  high-severity `brace-expansion` advisory.
+- **CI gains a pyright type-check job**, pinned to `pythonPlatform: "Windows"`
+  so it analyses the same target as a local run — the runner is Linux, where
+  typeshed hides `msvcrt` / `os.startfile` / `ctypes.windll` and six
+  correctly-guarded Windows-only call sites looked like errors. Also fixed:
+  `tests/test_homr_downloader_url.py` imported the homr submodule
+  unconditionally, which CI never checks out, failing collection for the
+  entire suite.
+- **`webui/static/js/` gains lint and test tooling** (eslint + `node --test`,
+  two new CI jobs), and the 1806-line `app.js` is split into 12 ES modules
+  mirroring `webui/`'s Python service boundaries.
+- **Test coverage** for three behaviours previously guarded only by prose: the
+  golden-file corpus grows from 7 to 11 fixtures (adding tempo, lyrics, a
+  second multi-voice shape, and anacrusis-plus-minor-key), the transposer's
+  rest-position and `--nrp` constraints, and the HOMR flat-layout URL builder
+  on both mirrors.
+- `THIRD_PARTY_NOTICES.md` brought current: version drift corrected on five
+  entries, and the three web components vendored since 0.5.0 (noteDigger,
+  pdf.js, webaudio-tinysynth) are now attributed.
+- `scripts/sync_version.py` also updates `README.zh.md`'s badge and the npm
+  manifests, all of which were manual steps at every release.
+
 ## [0.5.1] - 2026-07-25
 
 Recognition-quality and GPU release: the HOMR engine moves to model 426,

@@ -3,7 +3,7 @@
 This file provides license and attribution notices for third-party components distributed with this product, where such notices are required by the applicable licenses. It does not attempt to document every development or build dependency.
 
 ## Audiveris
-- Version: `5.10.2`
+- Version: `5.11.0`
 - License: `AGPL-3.0`
 - Upstream: <https://github.com/Audiveris/audiveris>
 - Official site: <https://audiveris.github.io/audiveris/>
@@ -14,13 +14,13 @@ This file provides license and attribution notices for third-party components di
 - Upstream: <https://lilypond.org/>
 
 ## music21
-- Version: `10.1.0`
+- Version: `10.5.0`
 - License: BSD-3-Clause
 - Upstream: <https://github.com/cuthbertLab/music21>
 - Documentation: <https://www.music21.org/music21docs/>
 
 ## Pillow
-- Version: `12.2.0`
+- Version: `12.3.0`
 - License: HPND (Historical Permission Notice and Disclaimer)
 - Upstream: <https://github.com/python-pillow/Pillow>
 - Documentation: <https://pillow.readthedocs.io/>
@@ -28,28 +28,39 @@ This file provides license and attribution notices for third-party components di
   sharpening, brightness/contrast enhancement) before OMR recognition.
 
 ## ReportLab
-- Version: `4.5.1`
+- Version: `5.0.0`
 - License: BSD-3-Clause
 - Official site: <https://www.reportlab.com/>
 
+## PyMuPDF
+- Version: `1.28.2`
+- License: Dual-licensed — GNU AGPL-3.0 or Artifex commercial license. This
+  product is itself AGPL-3.0, so it is distributed under the AGPL-3.0 branch.
+- Upstream: <https://github.com/pymupdf/pymupdf>
+- Documentation: <https://pymupdf.readthedocs.io/>
+- Note: PDF page count, vector/bitmap type detection, and page → PNG rendering
+  (`core/utils.py`, `core/omr/engine_router.py`, `core/omr/homr_runner.py`).
+  Imported as `pymupdf`; the legacy `fitz` alias is deprecated as of 1.28.
+
 ## OpenCV
-- Version: `4.8.0`
+- Version: `4.13.0` (via `opencv-python` 4.13.0.92)
 - License: Apache-2.0
 - Upstream: <https://github.com/opencv/opencv>
 - Note: Used for advanced image preprocessing and line/staff detection in the OMER pipeline.
 
 ## ONNX Runtime (DirectML)
-- Version: `1.26.0`
+- Version: `1.24.4` (the highest `onnxruntime-directml` release; the
+  development/CI target uses `onnxruntime-gpu` 1.26.0 instead)
 - License: MIT
 - Upstream: <https://github.com/microsoft/onnxruntime>
 - Note: Windows DirectML backend for GPU-accelerated inference used by the Homr engine.
 
 ## Homr
-- Version: `0.1.0` (fork)
+- Version: upstream `v0.7.0` plus post-release commits through `93e17ba`, plus fork commits (submodule pinned at `a54bc37`); transformer model 465
 - License: AGPL-3.0
 - Upstream (original): <https://github.com/liebharc/homr>
 - Fork used by this project: <https://github.com/Tsukamotoshio/homr>
-- Modifications: DirectML GPU inference support, ORT thread limits, explicit resource teardown, and safe XML output preservation on post-write exceptions.
+- Modifications: DirectML GPU inference support (provider order CUDA → ROCm → DirectML → CoreML), ORT thread limits, configurable SegNet batch size, explicit resource teardown, safe XML output preservation on post-write exceptions, a weight catalog with SHA256 verification and a `HOMR_MODELS_DIR` override, a ModelScope download mirror with resume support, `preload_dlls()` guarded for non-CUDA runtimes, `homr.pdf_utils` imported lazily so `pypdfium2` stays optional (PDF rasterisation is done by this project with PyMuPDF instead — see `core/omr/homr_runner.py:_pdf_pages_to_png`), and `<voice>` emitted in the position the MusicXML DTD requires.
 - Note: End-to-end optical music recognition engine integrated as a local repository under `omr_engine/homr`.
 - Upstream foundations: Homr builds upon two prior works whose models and segmentation code are embedded in the homr package:
   - **oemer** (MIT) — segmentation models for staff lines, note heads, and bar lines.
@@ -105,25 +116,59 @@ This file provides license and attribution notices for third-party components di
   text is included in `waifu2x-runtime/LICENSE`.
 
 ## Eclipse Temurin JDK
-- Version: `25.0.2+10` (Temurin-25.0.2+10)
+- Version: `25.0.4.1+1` (Temurin-25.0.4.1+1)
 - Implementor: Eclipse Adoptium
 - License: GPLv2 with Classpath Exception
 - Official site: <https://adoptium.net/>
 - Source: <https://github.com/adoptium/temurin25-binaries>
 - Note: Bundled as the Java runtime required by Audiveris.
 
-## Flet
-- Version: `0.85`
-- License: Apache-2.0
-- Upstream: <https://github.com/flet-dev/flet>
-- Documentation: <https://flet.dev/>
-- Note: Used as the GUI framework for the desktop application.
+## pywebview
+- Version: `6.2.1`
+- License: BSD-3-Clause
+- Upstream: <https://github.com/r0x0r/pywebview>
+- Official site: <https://pywebview.flowrl.com/>
+- Note: GUI shell for the desktop application — hosts the local web front-end in a
+  WebView2 window. Replaced Flet in v0.5.0; the Flet runtime is no longer shipped.
 
-## pypdfium2
-- Version: `>=4.0.0`
-- License: Apache-2.0 (Python bindings) / BSD-3-Clause (PDFium)
-- Upstream: <https://github.com/pypdfium2-team/pypdfium2>
-- Note: Used for PDF page rendering and preview. Replaced PyMuPDF (fitz) as of v0.3.3 to reduce bundle size and avoid AGPL-3.0 licensing requirements.
+## Python.NET (pythonnet)
+- Version: `3.1.0`
+- License: MIT
+- Upstream: <https://github.com/pythonnet/pythonnet>
+- Official site: <https://pythonnet.github.io/>
+- Note: Pulled in by pywebview as the .NET bridge used to drive WinForms/WebView2
+  on Windows.
+
+## noteDigger
+- Version: fork submodule pinned at `f72303f`
+- License: `GPL-3.0`
+- Copyright: © madderscientist
+- Upstream (original): <https://github.com/madderscientist/noteDigger>
+- Official site: <https://madderscientist.github.io/noteDigger/>
+- Fork used by this project: <https://github.com/Tsukamotoshio/noteDigger>
+- Note: Browser-based piano-roll transcription and correction editor, vendored
+  as a git submodule under `webui/static/vendor/notedigger/` and loaded in an
+  iframe by the audio-transcription page. Its full license text ships in that
+  directory. This product is AGPL-3.0; GPL-3.0 §13 and AGPL-3.0 §13 are the
+  mutual clauses that permit the two to be combined.
+
+## pdf.js
+- Version: `6.3.289`
+- License: Apache-2.0
+- Upstream: <https://github.com/mozilla/pdf.js>
+- Note: Client-side PDF rendering for the in-app preview panes, vendored
+  unmodified at `webui/static/vendor/pdfjs/`. It replaced the Python-side
+  PDFium renderer in v0.5.0, so no PDF rasterisation happens in-process for
+  preview anymore.
+
+## webaudio-tinysynth
+- License: Apache-2.0
+- Copyright: © g200kg
+- Upstream: <https://github.com/g200kg/webaudio-tinysynth>
+- Note: Self-contained General MIDI synthesiser powering the built-in MIDI
+  player on the jianpu and staff preview pages. Vendored unmodified at
+  `webui/static/vendor/tinysynth/`.
+
 ---
 
 ## Important note

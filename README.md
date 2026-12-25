@@ -2,7 +2,7 @@
 
 > Batch-convert Western staff notation (PDF / PNG / JPG) to Jianpu (numbered musical notation) PDFs, with a built-in Jianpu editor and transposer.
 
-[![Version: v0.5.1](https://img.shields.io/badge/Version-v0.5.1-green)]()
+[![Version: v0.5.3](https://img.shields.io/badge/Version-v0.5.3-green)]()
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL%20v3-blue)](LICENSE)
 [![Platform: Windows](https://img.shields.io/badge/Platform-Windows-lightgrey)]()
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-blue)]()
@@ -97,8 +97,12 @@ staff-notation PDF.
 
 **Prerequisites**
 
-- Python 3.10+
-- JDK 17+ on `PATH` (required only for PDF recognition via Audiveris)
+- Python 3.12–3.14 (`requirements.lock.txt` does not resolve outside this range:
+  `numpy` sets the 3.12 floor, `pythonnet` and `pyinstaller` both cap at `<3.15`).
+  Development happens on 3.14.
+- JDK 25+ on `PATH` (required only for PDF recognition via Audiveris). The exact
+  floor comes from the Audiveris source's `gradle.properties` (`theMinJavaVersion`);
+  `core/config.py` carries the same value as `DEFAULT_AUDIVERIS_MIN_JAVA_VERSION`.
 - The following runtime directories alongside the repo root:
 
   | Directory | Purpose |

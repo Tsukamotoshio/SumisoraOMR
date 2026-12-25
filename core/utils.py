@@ -19,12 +19,13 @@ from reportlab.pdfbase.cidfonts import UnicodeCIDFont
 from reportlab.pdfbase.ttfonts import TTFont
 
 try:
-    import fitz as _fitz  # PyMuPDF
+    import pymupdf as _pymupdf  # PyMuPDF; the legacy `fitz` alias is deprecated since 1.28
 except Exception:
-    _fitz = None  # type: ignore
+    _pymupdf = None  # type: ignore
 
 from .config import (
     AUDIVERIS_RUNTIME_DIR_NAME,
+    AUDIVERIS_SOURCE_DIR_NAMES,
     CJK_FONT_CANDIDATES,
     CONVERSION_HISTORY_FILE,
     CONVERSION_PIPELINE_VERSION,
@@ -158,10 +159,10 @@ def safe_remove_tree(path: Path) -> None:
 
 def get_pdf_page_count(pdf_path: Path) -> int:
     """Return the page count of a PDF, or 0 if unreadable."""
-    if _fitz is None or pdf_path.suffix.lower() != '.pdf' or not pdf_path.exists():
+    if _pymupdf is None or pdf_path.suffix.lower() != '.pdf' or not pdf_path.exists():
         return 0
     try:
-        with _fitz.open(str(pdf_path)) as doc:
+        with _pymupdf.open(str(pdf_path)) as doc:
             return doc.page_count
     except Exception:
         return 0
@@ -353,15 +354,17 @@ def find_local_tessdata_dir() -> Optional[Path]:
         candidates.extend([
             base_dir / 'tessdata',
             base_dir / RUNTIME_ASSETS_DIR_NAME / 'tessdata',
-            base_dir / 'audiveris-5.10.2' / 'app' / 'dev' / 'tessdata',
-            base_dir / 'audiveris-5.10.2' / 'dev' / 'tessdata',
-            base_dir / 'audiveris' / 'app' / 'dev' / 'tessdata',
-            base_dir / 'audiveris' / 'dev' / 'tessdata',
-            omr_engine_dir / 'audiveris-5.10.2' / 'app' / 'dev' / 'tessdata',
-            omr_engine_dir / 'audiveris-5.10.2' / 'dev' / 'tessdata',
-            omr_engine_dir / 'audiveris' / 'app' / 'dev' / 'tessdata',
-            omr_engine_dir / 'audiveris' / 'dev' / 'tessdata',
         ])
+        # 源码树里的 tessdata：目录名可能是子模块的 'audiveris'，也可能是官方源码包
+        # 解出来的 'audiveris-<版本>'——两者都试，名字统一由 config 的
+        # AUDIVERIS_SOURCE_DIR_NAMES 提供，避免版本号散落在各处。
+        for source_name in AUDIVERIS_SOURCE_DIR_NAMES:
+            candidates.extend([
+                base_dir / source_name / 'app' / 'dev' / 'tessdata',
+                base_dir / source_name / 'dev' / 'tessdata',
+                omr_engine_dir / source_name / 'app' / 'dev' / 'tessdata',
+                omr_engine_dir / source_name / 'dev' / 'tessdata',
+            ])
 
     packaged_audiveris_dir = find_packaged_runtime_dir(AUDIVERIS_RUNTIME_DIR_NAME)
     if packaged_audiveris_dir is not None:
