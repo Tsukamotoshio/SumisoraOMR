@@ -41,7 +41,7 @@ def test_repeat_barlines_already_in_place_are_kept(tmp_path):
     ly.write_text(_insert_repeat_bar_commands(_score(2, 3, 4), repeats), encoding='utf-8')
     assert inject_line_breaks_to_ly(ly, [2])
     text = ly.read_text(encoding='utf-8')
-    assert '\\bar ".|:"' in text and '\\bar ":|."' in text
+    assert '\\bar ".|:-|"' in text and '\\bar ":|."' in text
     assert text.count('\\break') == 1
 
 

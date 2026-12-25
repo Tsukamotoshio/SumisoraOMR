@@ -439,7 +439,7 @@ def inject_repeat_barlines_to_ly(
     """Inject \\bar repeat commands into the first Voice block of a LilyPond file.
 
     repeat_info maps measure index → {'start': bool, 'end': bool}.
-    'start' inserts \\bar ".|:" before the measure's first note.
+    'start' inserts \\bar ".|:-|" before the measure's first note.
     'end'   inserts \\bar ":|." after  the measure's last note; on the score's last
     measure it takes the place of the final barline, which would override it.
     Adjacent end+start across a barline becomes \\bar ":|.|:".
@@ -503,7 +503,7 @@ def _inject_barlines_into_voice_block(block: str, repeat_info: 'dict[int, dict[s
     Therefore:  end_mi  = N - 2  (0-based index of measure that just ended)
                 start_mi = N - 1  (0-based index of measure that's starting)
     """
-    _START = r'\bar ".|:"'
+    _START = r'\bar ".|:-|"'   # 断在行首时，上一行行尾仍印普通小节线
     _END   = r'\bar ":|."'
     _BOTH  = r'\bar ":|.|:"'
 
