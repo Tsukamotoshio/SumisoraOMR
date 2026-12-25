@@ -583,6 +583,13 @@ slots:
   {"dashes": 0, "dots": 0, "duration": 1.0, "is_dash": true, "is_rest": false, "lines": 0, "ref": {"index": 0, "measure": 114}, "start": 342.0}
   {"dashes": 0, "dots": 0, "duration": 1.0, "is_dash": true, "is_rest": false, "lines": 0, "ref": {"index": 1, "measure": 114}, "start": 343.0}
   {"dashes": 0, "dots": 0, "duration": 1.0, "is_dash": true, "is_rest": false, "lines": 0, "ref": {"index": 2, "measure": 114}, "start": 344.0}
+slurs:
+  {"end": 49.0, "start": 48.0}
+  {"end": 82.0, "start": 81.0}
+  {"end": 118.0, "start": 117.0}
+  {"end": 120.5, "start": 120.0}
+  {"end": 186.5, "start": 186.0}
+  {"end": 325.0, "start": 324.0}
 tempos:
   {"qpm": 120, "start": 0}
 timeSignatures:

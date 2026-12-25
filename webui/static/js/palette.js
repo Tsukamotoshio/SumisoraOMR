@@ -12,6 +12,7 @@
 // `refused` (an i18n key) is what to say when a selection gives no commands.
 import { DYNAMIC_MARKS } from './jianpu-lint.js';
 import { plainCommands, tripletCommands } from './jianpu-tuplets.js';
+import { slurCommands } from './jianpu-slurs.js';
 import { hasEnding, hasRepeat, withEnding, withRepeat } from './jianpu-repeats.js';
 
 /**
@@ -87,6 +88,12 @@ const triplet = {
     : tripletCommands(doc, picked[0].ref, picked[picked.length - 1].ref)),
 };
 
+const slur = {
+  id: 'slur', face: '( )', title: 'w.ed.slur', refused: 'w.ed.slur_refused',
+  isOn: (_, first) => first.slur_start === true,
+  commands: slurCommands,
+};
+
 export const PALETTE = [
   {
     id: 'dynamics',
@@ -111,7 +118,7 @@ export const PALETTE = [
       },
     ],
   },
-  { id: 'tuplets', title: 'w.ed.pal_tuplets', items: [triplet] },
+  { id: 'groups', title: 'w.ed.pal_groups', items: [slur, triplet] },
   {
     id: 'repeats',
     title: 'w.ed.pal_repeats',

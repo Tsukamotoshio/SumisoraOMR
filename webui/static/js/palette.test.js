@@ -26,10 +26,10 @@ test('every entry can be told apart, shown and applied', () => {
   assert.equal(new Set(all.map((i) => i.id)).size, all.length);
   for (const i of all) {
     assert.ok(i.face);
-    const one = picked(docOf(note()), 1);
+    const part = picked(docOf(note(), note()), 2);
     const where = { doc: docOf(note()), span: { first: 0, last: 0 } };
     assert.equal(i.isOn(note(), note(), note(), where), false, i.id);
-    assert.ok(i.commands(one, false, one, where).length > 0, i.id);
+    assert.ok(i.commands(part.slice(0, 1), false, part, where).length > 0, i.id);
   }
 });
 

@@ -8,6 +8,7 @@ import { $, api, t, toast, showPage } from './core.js';
 import { PdfView } from './pdfview.js';
 import { lintJianpuText, isHeaderLine } from './jianpu-lint.js';
 import { jianpuPlayer, activeNotesAt } from './jianpu-play.js';
+import { slurredNotes } from './jianpu-slurs.js';
 import { deleteCommands, tupletFit } from './jianpu-tuplets.js';
 import { barNumber, measureOfBar, noteValue, positionOf, soundingLength } from './jianpu-status.js';
 import { lyricCommands, printableLyric, splitLyrics, typedLyric } from './lyric-entry.js';
@@ -118,6 +119,7 @@ const WARNING_TOASTS = {
   'hairpin-twice': { one: 'w.ed.lint.hairpin_twice_at', many: 'w.ed.lint.hairpin_twice_n' },
   'hairpin-end-twice': { one: 'w.ed.lint.hairpin_end_twice_at', many: 'w.ed.lint.hairpin_end_twice_n' },
   'hairpin-unterminated': { one: 'w.ed.lint.hairpin_unterminated_at', many: 'w.ed.lint.hairpin_unterminated_n' },
+  'slur-unpaired': { one: 'w.ed.lint.slur_unpaired_at', many: 'w.ed.lint.slur_unpaired_n' },
   generic: { one: 'w.ed.lint.warning_generic_at', many: 'w.ed.lint.warnings_generic' },
 };
 
@@ -1280,17 +1282,25 @@ $('ed-gr-container').addEventListener('dblclick', (e) => {
 const ED_MAX_VERSE = 9;      // jianpu-ly 的段号只认一位数
 let edLyric = null;          // { verse, ref, touched }：框开着时；touched＝用户改过框里的字
 
-const edLyricNotes = () => (edSectionNotes[edSelection.section] || []).map((n) => {
-  const ref = noteRef(edSelection.section, n.ref.measure, n.ref.index);
-  return { ref, note: edModelNote(ref) };
-});
+/** The notes that take a syllable -- a slur's later ones do not -- each with its place among the drawn notes. */
+const edLyricNotes = () => {
+  const { section } = edSelection;
+  const slurred = slurredNotes(edDoc.sections[section]);
+  return (edSectionNotes[section] || []).map((n, index) => {
+    const ref = noteRef(section, n.ref.measure, n.ref.index);
+    return { ref, note: edModelNote(ref), index };
+  }).filter(({ note }) => !slurred.has(note));
+};
+/** Which of *notes* (see edLyricNotes) sings at the *focus*-th drawn note: that one, or the one its slur began on. */
+const edLyricAt = (notes, focus) => notes.findLastIndex((n) => n.index <= focus);
 
 async function edOpenLyrics(verse = 1) {
   while (edPushesOut) await edPushing;   // 上一次编辑画完会重设选区，那时框里可能已经打了字
   if (!edSelection || !edDoc || !await edConfirmFirstEdit() || !edSelection) return;
   edLyric = { verse, ref: null, touched: false };
   $('ed-lyric').classList.remove('hidden');
-  edSetSelection(edSelection.section, Math.min(edSelection.anchor, edSelection.focus), false);
+  const notes = edLyricNotes();
+  edSetSelection(edSelection.section, notes[edLyricAt(notes, Math.min(edSelection.anchor, edSelection.focus))].index, false);
   $('ed-lyric-text').focus();
 }
 
@@ -1300,6 +1310,10 @@ function edFollowLyric() {
   const ref = edFocusedRef();
   const note = edModelNote(ref);
   if (!note) { edCloseLyrics(); return; }
+  // 撤销可能把选区还到圆滑线里面的音上：框要回到唱字的那个音
+  const notes = edLyricNotes();
+  const { index } = notes[edLyricAt(notes, edSelection.focus)];
+  if (index !== edSelection.focus) { edSetSelection(edSelection.section, index, false); return; }
   const text = $('ed-lyric-text');
   if (!edLyric.ref || !refEquals(edLyric.ref, ref)) {
     const entry = (note.lyrics || {})[edLyric.verse];
@@ -1335,7 +1349,8 @@ function edPlaceLyric() {
  * *hyphen*: whether the last syllable goes on into the next; left out, it stays as it was.
  */
 function edPutLyrics(hyphen) {
-  const notes = edLyricNotes().slice(edSelection.focus);
+  const all = edLyricNotes();
+  const notes = all.slice(edLyricAt(all, edSelection.focus));
   const had = ((notes[0].note || {}).lyrics || {})[edLyric.verse];
   if (!edLyric.touched && !(hyphen && had && !had[1])) return { count: 1, changed: false };   // 路过，没改
   const raw = $('ed-lyric-text').value;
@@ -1362,12 +1377,14 @@ function edPutLyrics(hyphen) {
 function edLyricStep(delta, { hyphen, verse = edLyric.verse } = {}) {
   const { count, changed, said } = edPutLyrics(hyphen);
   const { section, focus } = edSelection;
-  const last = edSectionNotes[section].length - 1;
-  const next = delta > 0 ? focus + count - 1 + delta : focus + delta;
+  const notes = edLyricNotes();
+  const last = notes.length - 1;
+  const at = edLyricAt(notes, focus);
+  const next = delta > 0 ? at + count - 1 + delta : at + delta;
   const ended = next > last;   // 后面没有音了：留在最后一个音上接着打，会把刚放好的字换掉
   if (ended) edCloseLyrics();
   else Object.assign(edLyric, { ref: null, verse });   // 重新读框里的字，哪怕还在同一个音上
-  edSetSelection(section, Math.max(0, Math.min(last, next)), false);
+  edSetSelection(section, notes[Math.max(0, Math.min(last, next))].index, false);
   if (changed) edPushModel(edFocusedRef, focus);
   if (said || ended) toast(said || t('w.ed.lyric.ended'), { severity: 'warning' });
 }
@@ -1525,6 +1542,7 @@ async function edConfirmFirstEdit() {
   const parts = [];
   if (edLossy.comments) parts.push(t('w.ed.lossy_comments', { n: edLossy.comments }));
   if (edLossy.layout) parts.push(t('w.ed.lossy_layout'));
+  if (edLossy.syllables) parts.push(t('w.ed.lossy_syllables', { n: edLossy.syllables }));
   if (!confirm(t('w.ed.lossy_confirm', { what: parts.join(t('w.ed.lossy_join')) }))) return false;
   edLossyAcked = true;
   return true;

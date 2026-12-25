@@ -438,6 +438,12 @@ test('tuplets: one left open, nested or closed twice is an error', () => {
   assert.deepEqual(unpaired('1 2 3 3[ q1 q2 | q3 ] 4 5 6 |'), []);
 });
 
+test('slurs: one without its other end, or inside another, is a warning', () => {
+  assert.deepEqual(problems('1 ( - 2 ) ( 3 | 4 ) 5 6 7 |'), []);
+  assert.deepEqual(problems('1 ( 2 ( 3 ) 4 ) |'), ['slur-unpaired (', 'slur-unpaired )']);
+  assert.deepEqual(problems('1 2 3 4 (\nNextPart\n4/4\n1 ) 2 3 4 |'), ['slur-unpaired (', 'slur-unpaired )']);
+});
+
 test('repeats: a stray closing brace is an error', () => {
   assert.deepEqual(problems('1 1 1 } 1 |'), ['repeat-unpaired }']);
 });

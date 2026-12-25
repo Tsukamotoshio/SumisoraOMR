@@ -171,6 +171,7 @@ function lintJianpuText(text) {
   let measureStartWord = null;
   let bracketDepth = 0;
   let bracketStartWord = null;
+  let slur = null;                  // 还没收尾的圆滑线的 `(`
   let tuplet = null;                // 正写着的连音 { word, scale }
   // jianpu-ly 怎么数小节（L1）：它按拍号累加时值，**不看文本里的 `|`**（`|` 只原样交给
   // LilyPond 当小节检查，位置不对 LilyPond 也只是警告）。累加时某个音越过了它数出的小节线，
@@ -298,6 +299,11 @@ function lintJianpuText(text) {
     tuplet = null;
   }
 
+  // 没配对的圆滑线括号 LilyPond 悄悄丢掉；导出照常，所以是警告。
+  function slurWarning(w) {
+    pushAt(w, 'warning', 'slur-unpaired', 'w.ed.lint.slur_unpaired_at', { token: w.text });
+  }
+
   // 音乐从这里跳回（或结束）时小节内位置应当是 target；不是，就是刚才那一段欠了拍。
   function reportShort(target) {
     if (shortAtBrace && barPos !== null && target !== null && barPos !== target) diagnostics.push(shortAtBrace);
@@ -309,6 +315,8 @@ function lintJianpuText(text) {
   function closeRepeats() {
     if (!blocks.length) reportShort(startBarPos);
     shortAtBrace = null;
+    if (slur) slurWarning(slur);
+    slur = null;
     for (const block of blocks) repeatError(block.word);
     blocks = [];
     closedRepeat = null;
@@ -452,6 +460,15 @@ function lintJianpuText(text) {
     if (word === ']') {
       if (!tuplet) pushAt(w, 'error', 'tuplet-unpaired', 'w.ed.lint.tuplet_unpaired_at', { token: word });
       tuplet = null;
+      continue;
+    }
+    if (word === '(') {
+      if (slur) slurWarning(w); else slur = w;
+      continue;
+    }
+    if (word === ')') {
+      if (!slur) slurWarning(w);
+      slur = null;
       continue;
     }
     if (BRACKET_OPEN_SUFFIX_RE.test(word)) {

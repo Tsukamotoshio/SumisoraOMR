@@ -236,7 +236,7 @@ def lyric_target_notes(measures: 'list[list[JianpuNote]]') -> 'list[JianpuNote]'
     (``parser._apply_lyric_line``) — because the two must agree exactly or a
     file stops surviving an open-and-save.
 
-    Two kinds of note are skipped, and both are LilyPond's rules, not ours:
+    Three kinds of note are skipped, all by LilyPond's rules, not ours:
 
     * **Rests.** jianpu-ly puts short rests in a temporary voice precisely so
       lyrics miss them (its ``use_rest_hack``); ``\\lyricsto`` gives a rest no
@@ -247,20 +247,26 @@ def lyric_target_notes(measures: 'list[list[JianpuNote]]') -> 'list[JianpuNote]'
       takes exactly one syllable, on its first note. Counting the dash as well
       hands the stream one token too many, pushing every later syllable onto
       the wrong note.
+    * **Notes a slur is running over**, the one it ends on included: a slurred
+      group is one syllable, on its first note.
 
-    That second rule was verified by rendering, not by reading the source: a
+    The rule for dashes was verified by rendering, not by reading the source: a
     score of ``1 - 2 3 | 4 5 6 7`` with eight syllables engraves seven of them,
     one per notehead, with the eighth unused — so the tied pair really does
     consume a single token. Dashes reach the model both from the OMR path
     (cross-barline ties, see ``extract.py``) and from the editor's parser
     (every ``-`` token in a file is its own note object).
     """
-    return [
-        note
-        for measure in measures
-        for note in measure
-        if not note.is_rest and note.symbol != '-'
-    ]
+    out: list[JianpuNote] = []
+    slurred = False
+    for measure in measures:
+        for note in measure:
+            if note.is_rest or note.symbol == '-':
+                continue
+            if not slurred:
+                out.append(note)
+            slurred = note.slur_start or (slurred and not note.slur_end)
+    return out
 
 
 def lyric_verses(measures: 'list[list[JianpuNote]]') -> dict[int, bool]:
@@ -539,9 +545,14 @@ def jianpu_note_token(note: JianpuNote) -> str:
     permutation was rendered through jianpu-ly and LilyPond and gave
     pixel-identical pages and byte-identical MIDI -- so text written in
     another order is normalised without changing what is heard or printed.
+    A slur's ``)`` and ``(`` come before them, in that order too.
     """
     token = _jianpu_note_token_bare(note)
     marks = []
+    if note.slur_end:
+        marks.append(')')
+    if note.slur_start:
+        marks.append('(')
     if note.hairpin_end:
         marks.append('\\!')
     if note.dynamic in DYNAMIC_MARKS:
@@ -671,7 +682,7 @@ def clone_jianpu_note(note: JianpuNote, duration: float, is_first_fragment: bool
     * the syllable — jianpu-ly counts every emitted token as one lyric slot, so
       carrying it onto every fragment would desync all following lyrics by
       the fragment count minus one;
-    * the dynamic and any hairpin start/end — they mark where the note begins;
+    * the dynamic, and any hairpin or slur start/end — they mark where the note begins;
       repeating them on each fragment would print the same mark several
       times in a row.
     """
@@ -689,6 +700,8 @@ def clone_jianpu_note(note: JianpuNote, duration: float, is_first_fragment: bool
         dynamic=note.dynamic if is_first_fragment else '',
         hairpin_start=note.hairpin_start if is_first_fragment else '',
         hairpin_end=note.hairpin_end if is_first_fragment else False,
+        slur_start=note.slur_start and is_first_fragment,
+        slur_end=note.slur_end and is_first_fragment,
     )
 
 

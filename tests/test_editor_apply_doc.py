@@ -22,7 +22,7 @@ BODY = (
     '4=120\n'
     '\n'
     '1 2 3 4 | 5 0 6 - |\n'
-    'L: do re mi fa so _ la\n'
+    'L: do re mi fa so _\n'
 )
 HEADER = '# protected header\n#__jianpu_meta__: {"voice_groups":[[0]]}\n\n'
 
@@ -188,9 +188,8 @@ def test_fragment_text_serializes_several_measures_on_one_line(tmp_path):
     measures = _bridge_trip(service.graphical_render_data(body)['doc'])['sections'][0]['measures']
     out = service.fragment_text(_fragment(measures))
     assert out['ok'], out
-    # Six notes take a syllable, not seven: the rest and the continuation dash
-    # take none (see primitives.lyric_target_notes). The fixture's trailing
-    # 'la' therefore has no note to sit on and is dropped.
+    # Six notes take a token, not eight: the rest and the continuation dash
+    # take none (see primitives.lyric_target_notes).
     assert out['text'] == '1 2 3 4 | 5 0 6 - |' + chr(10) + 'L: do re mi fa so _'
 
 

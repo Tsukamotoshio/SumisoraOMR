@@ -2,7 +2,7 @@
 import logging as _logging
 from typing import Optional
 
-from music21 import chord as m21chord, dynamics as m21dynamics, note as m21note, stream
+from music21 import chord as m21chord, dynamics as m21dynamics, note as m21note, spanner as m21spanner, stream
 
 from ...config import ALLOWED_JIANPU_DURATIONS, JianpuNote
 from ...utils import log_message
@@ -368,6 +368,60 @@ def _attach_dynamics_to_measures(measures: list[list[JianpuNote]],
         )
 
 
+def _attach_slurs(measures: list[list[JianpuNote]], part, voice_id: Optional[str] = None) -> None:
+    """Put *part*'s slurs on the notes of *measures*, both ends or neither.
+
+    An end is found by the note sounding there and its pitch, and the slur goes
+    to the voice it begins in (*voice_id*; None: any). An end on a held note goes
+    to where the note began. Left out: a slur around or across a shorter one, and
+    one with a syllable after its first note, which jianpu-ly has no way to write.
+    """
+    # stripTies 会把音符另放进它自己的小节，所以从小节往下找，不从音符往上问
+    where: dict[int, tuple[int, float]] = {}      # 音符 -> (小节, 小节内位置)
+    own: set[int] = set()      # 本声部的音符
+    for i, measure in enumerate(part.getElementsByClass(stream.Measure)):
+        for voice in list(measure.voices) or [measure]:
+            for element in voice.recurse().notes:
+                where[id(element)] = i, float(element.getOffsetInHierarchy(measure))
+                if voice is measure or voice_id in (None, str(voice.id)):
+                    own.add(id(element))
+    written = [note for measure in measures for note in measure]
+    spans: list[list[tuple[float, float, int]]] = []      # 每小节各音的 (起点, 终点, written 里的下标)
+    k = 0
+    for measure in measures:
+        end = 0.0
+        spans.append([])
+        for note in measure:
+            start, end = end, end + float(note.quarters)
+            spans[-1].append((start, end, k))
+            k += 1
+
+    def find(element) -> int | None:
+        index, offset = where.get(id(element), (len(measures), 0.0))
+        if index >= len(measures):
+            return None
+        i = next((k for start, end, k in spans[index] if start <= offset + 0.01 < end), None)
+        while i and written[i].symbol == '-':
+            i -= 1
+        return i if i is not None and written[i].midi in {p.midi for p in element.pitches} else None
+
+    pairs: list[tuple[int, int]] = []
+    for slur in part.recurse().getElementsByClass(m21spanner.Slur):
+        if id(slur.getFirst()) not in own:
+            continue
+        first, last = find(slur.getFirst()), find(slur.getLast())
+        if first is not None and last is not None and first < last:
+            pairs.append((first, last))
+    # 短的优先：语料里套在外面的长线多半是 OMR 把两条线的头尾配错了
+    kept: list[tuple[int, int]] = []
+    for first, last in sorted(pairs, key=lambda pair: pair[1] - pair[0]):
+        if (any(first < b and a < last for a, b in kept)
+                or any(note.lyrics for note in written[first + 1:last + 1])):
+            continue
+        written[first].slur_start = written[last].slur_end = True
+        kept.append((first, last))
+
+
 def _rescue_dynamics_from_lyrics(measures: list[list[JianpuNote]]) -> None:
     """Turn a lyric syllable that is really a dynamic back into a mark.
 
@@ -633,6 +687,7 @@ def extract_jianpu_measures(score, key_tonic_semitone: int = 0,
     # The rescue runs for every voice, unlike the line above: a misread mark is
     # a lyric on one particular note, so it belongs to whichever voice owns it.
     _rescue_dynamics_from_lyrics(measures)
+    _attach_slurs(measures, part, _voice_id if _multi_voice_mode else None)
 
     return measures, time_signature
 

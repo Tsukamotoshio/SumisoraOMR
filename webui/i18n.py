@@ -376,7 +376,11 @@ WEBUI_STRINGS: dict[str, dict[str, str]] = {
     "w.ed.pal_hairpins": {"zh": "渐强渐弱", "en": "Hairpins"},
     "w.ed.hairpin_cresc": {"zh": "渐强：选中一段时从头到尾，选中一个音符时从它开始", "en": "Crescendo: over the selection, or starting on a single note"},
     "w.ed.hairpin_dim": {"zh": "渐弱：选中一段时从头到尾，选中一个音符时从它开始", "en": "Decrescendo: over the selection, or starting on a single note"},
-    "w.ed.pal_tuplets": {"zh": "连音", "en": "Tuplets"},
+    "w.ed.pal_groups": {"zh": "圆滑线与连音", "en": "Slurs and tuplets"},
+    "w.ed.slur": {"zh": "圆滑线：从选中的第一个音到最后一个，只选一个音时到下一个音；线里只有第一个音唱字",
+                  "en": "Slur: from the first selected note to the last, or from a single note to the next; only its first note takes a syllable"},
+    "w.ed.slur_refused": {"zh": "加不上圆滑线：后面没有音了，或者后面的音有歌词（圆滑线里只有第一个音能唱字）",
+                          "en": "No slur here: there is no later note, or one has a syllable (only a slur's first note can)"},
     "w.ed.triplet": {"zh": "三连音：选中几个音时括起来，选中一个音时把它分成三份（其余两份是休止，可用录入模式填）",
                      "en": "Triplet: brackets the selected notes, or splits a single note into three (itself and two rests to type over)"},
     "w.ed.triplet_refused": {"zh": "选中的音拼不成三连音：要在同一小节里、合起来是三个相同时值，或只选一个不带附点的音",
@@ -484,6 +488,7 @@ WEBUI_STRINGS: dict[str, dict[str, str]] = {
                          "en": "Key is now {k} — the digits are unchanged, the pitches transpose"},
     "w.ed.lossy_comments": {"zh": "{n} 行注释", "en": "{n} comment line(s)"},
     "w.ed.lossy_layout": {"zh": "自定义的换行版面", "en": "your custom line layout"},
+    "w.ed.lossy_syllables": {"zh": "{n} 个没有音可唱的歌词", "en": "{n} syllable(s) with no note to sing them"},
     "w.ed.lossy_join": {"zh": "、", "en": " and "},
     "w.ed.lossy_confirm": {
         "zh": "图形编辑会按模型重新生成整份文本，本文件的{what}会因此丢失。\n\n仍要继续编辑吗？",
@@ -571,6 +576,11 @@ WEBUI_STRINGS: dict[str, dict[str, str]] = {
         "en": "Line {line}: the tuplet mark “{token}” is unpaired (3[ needs a closing ], and tuplets cannot be nested); the score cannot be exported"},
     "w.ed.lint.tuplet_unpaired_n": {"zh": "{n} 个连音记号没有配对，无法导出",
                                     "en": "{n} tuplet marks are unpaired; the score cannot be exported"},
+    "w.ed.lint.slur_unpaired_at": {
+        "zh": "第 {line} 行：圆滑线记号 “{token}” 没有配对（要成对写，不能嵌套），PDF 里不会印出来",
+        "en": "Line {line}: the slur mark “{token}” is unpaired (slurs need both ends and cannot be nested); it will not be printed"},
+    "w.ed.lint.slur_unpaired_n": {"zh": "{n} 个圆滑线记号没有配对，PDF 里不会印出来",
+                                  "en": "{n} slur marks are unpaired and will not be printed"},
     "w.ed.lint.export_blocked_tuplet": {
         "zh": "有连音记号没有配对，无法导出这份谱——请先补上或删掉它",
         "en": "A tuplet mark is unpaired, so this score cannot be exported — complete or remove it first"},

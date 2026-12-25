@@ -83,7 +83,7 @@ def _section_lyrics(section: 'JianpuSection', slots: list[dict]) -> list[dict]:
     ``align: 'left'`` marks the ones the PDF sets from their note's left edge
     rather than centred under it: every syllable of an ``H:`` line (jianpu-ly
     overrides the alignment there), and elsewhere one that is sung on -- the
-    note is lengthened by a dash, or the next one is skipped with ``_``
+    note is lengthened by a dash or begins a slur, or the next one is skipped with ``_``
     (LilyPond's ``lyricMelismaAlignment``). ``stanza`` is the number jianpu-ly
     prints before a verse other than the first, on the part's first note,
     whether or not that note has a syllable.
@@ -107,7 +107,7 @@ def _section_lyrics(section: 'JianpuSection', slots: list[dict]) -> list[dict]:
             item: dict = {'start': slots[i]['start'], 'verse': verse, 'text': text}
             if hyphenated:
                 item['hyphen'] = True
-            sung_on = (slots[i]['dashes'] > 0
+            sung_on = (slots[i]['dashes'] > 0 or note.slur_start
                        or (i + 1 < len(written) and written[i + 1].symbol == '-')
                        or (k + 1 < len(targets) and verse not in targets[k + 1].lyrics))
             if hanzi or sung_on:
@@ -342,6 +342,7 @@ def jianpu_section_to_render_json(
     notes: list[dict] = []
     slots: list[dict] = []
     tuplets: list[dict] = []
+    slurs: list[dict] = []
     at = Fraction(0)     # 按分数累加：三连音的三分之一加起来仍是整拍
     # The entry the next `-` lengthens: the note it follows, or None after a
     # rest or a note that is not drawn. Tracking it explicitly rather than
@@ -387,6 +388,10 @@ def jianpu_section_to_render_json(
                     sustained['length'] += length
                 continue
             sustained = None
+            if note.slur_end and slurs:
+                slurs[-1]['end'] = start
+            if note.slur_start:
+                slurs.append({'start': start, 'end': start})
             if note.midi is not None:
                 entry = {
                     'start': start, 'length': length,
@@ -465,6 +470,8 @@ def jianpu_section_to_render_json(
         out['anacrusis'] = anacrusis
     if tuplets:
         out['tuplets'] = [{key: t[key] for key in ('start', 'end', 'number')} for t in tuplets]
+    if slurs:
+        out['slurs'] = slurs
     lyrics = _section_lyrics(section, slots)
     if lyrics:
         out['lyrics'] = lyrics

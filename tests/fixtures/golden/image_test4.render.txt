@@ -187,6 +187,30 @@ slots:
   {"dashes": 0, "dots": 0, "duration": 1.0, "is_dash": false, "is_rest": false, "lines": 0, "ref": {"index": 0, "measure": 25}, "start": 75.0}
   {"dashes": 0, "dots": 0, "duration": 1.0, "is_dash": true, "is_rest": false, "lines": 0, "ref": {"index": 1, "measure": 25}, "start": 76.0}
   {"dashes": 0, "dots": 0, "duration": 1.0, "is_dash": false, "is_rest": false, "lines": 0, "ref": {"index": 2, "measure": 25}, "start": 77.0}
+slurs:
+  {"end": 0.875, "start": 0.0}
+  {"end": 5.0, "start": 3.0}
+  {"end": 8.0, "start": 6.0}
+  {"end": 10.5, "start": 9.0}
+  {"end": 14.0, "start": 12.0}
+  {"end": 16.5, "start": 15.0}
+  {"end": 18.5, "start": 18.0}
+  {"end": 21.5, "start": 21.0}
+  {"end": 22.5, "start": 22.0}
+  {"end": 23.5, "start": 23.0}
+  {"end": 24.875, "start": 24.0}
+  {"end": 29.0, "start": 27.0}
+  {"end": 32.5, "start": 30.0}
+  {"end": 35.5, "start": 33.0}
+  {"end": 40.0, "start": 39.0}
+  {"end": 47.0, "start": 46.0}
+  {"end": 49.0, "start": 48.0}
+  {"end": 53.0, "start": 51.0}
+  {"end": 61.0, "start": 60.0}
+  {"end": 66.66666666666667, "start": 66.0}
+  {"end": 71.0, "start": 69.0}
+  {"end": 72.66666666666667, "start": 72.0}
+  {"end": 77.0, "start": 75.0}
 tempos:
   {"qpm": 120, "start": 0}
 timeSignatures:

@@ -48,11 +48,15 @@ holds one of each.
 end in the measure it began in, cannot hold another, and a mark goes after one of
 its notes: right after ``3[`` or ``]`` LilyPond puts it elsewhere.
 
+**Slurs** (stage 7.2), ``1 ( 2 3 )``: each parenthesis goes after its note, before
+the note's dashes (``1 ( - 2 ) -``). One that is nested, or has no partner in its
+part, is refused: LilyPond drops it.
+
 An *unfinished* hairpin is accepted although LilyPond drops it: it is
 representable, and it is the normal state of a line someone is still typing.
 The real-time linter is what warns about it.
 
-The remaining 🟡-tier syntax (ties, grace notes, repeat brackets,
+The remaining 🟡-tier syntax (``~`` ties, grace notes, repeat brackets,
 ...) and the ⚪ explicitly-excluded constructs (``LP: ... :LP``, ``chords=``
 and friends) are still **not** parsed — a ``JianpuParseError`` is raised
 rather than silently dropping them, per that doc's §3 rule ("解析器必须报错，
@@ -220,6 +224,25 @@ def _attach_mark(target: JianpuNote, word: _Word) -> None:
         target.dynamic = name
 
 
+def _read_lyric_line(line: str) -> tuple[int, list[str]]:
+    """The verse number and the tokens of an ``L:``/``H:`` line; no tokens for any other."""
+    match = _LYRIC_LINE_RE.match(line)
+    if not match:
+        return 1, []
+    rest = match.group(2)
+    verse = 1
+    stanza = _LYRIC_STANZA_RE.match(rest)
+    if stanza:
+        verse = int(stanza.group(1) or stanza.group(2))
+        rest = stanza.group(3)
+    return verse, split_hanzi_lyrics(rest) if match.group(1) == 'H' else rest.split()
+
+
+def lyric_line_tokens(line: str) -> list[str]:
+    """What an ``L:``/``H:`` line gives its notes, one token each."""
+    return _read_lyric_line(line)[1]
+
+
 def _apply_lyric_line(section: JianpuSection, line: str) -> None:
     """Attach one ``L:``/``H:`` line's syllables to *section*'s notes.
 
@@ -240,16 +263,7 @@ def _apply_lyric_line(section: JianpuSection, line: str) -> None:
     top of the notes — a miscount should never cost the user the whole file,
     which is the same 不阻断 stance the validation layer takes (B5 校验层).
     """
-    match = _LYRIC_LINE_RE.match(line)
-    if not match:
-        return
-    rest = match.group(2)
-    split = split_hanzi_lyrics if match.group(1) == 'H' else str.split
-    verse = 1
-    stanza = _LYRIC_STANZA_RE.match(rest)
-    if stanza:
-        verse = int(stanza.group(1) or stanza.group(2))
-        rest = stanza.group(3)
+    verse, tokens = _read_lyric_line(line)
     # Same rule as the writer, from one place: a dash is a tie continuation and
     # takes no syllable of its own (see primitives.lyric_target_notes).
     targets = lyric_target_notes(section.measures)
@@ -258,7 +272,7 @@ def _apply_lyric_line(section: JianpuSection, line: str) -> None:
         verse += 1
     # strict=False is the point: a lyric line that does not line up with the
     # note count attaches what it can (see the tolerance note above).
-    for note, token in zip(targets, split(rest), strict=False):
+    for note, token in zip(targets, tokens, strict=False):
         if token == '_':
             continue
         hyphenated = token.endswith('-')
@@ -331,7 +345,20 @@ def parse_jianpu_ly_text(body: str) -> JianpuDoc:
         if current_measure:
             close_measure_on_bar()
 
+    open_slur: _Word | None = None
+    slur_from: JianpuNote | None = None
+
+    def reject_unclosed_slur() -> None:
+        if open_slur is not None:
+            raise JianpuParseError('圆滑线没有在本声部（或换拍号之前）结束，缺少 )',
+                                   open_slur.line, open_slur.col, open_slur.text)
+
     open_tuplet: _Word | None = None
+
+    def follows_tuplet_bracket() -> bool:
+        """紧跟在 3[ 或 ] 后面的记号，LilyPond 的落点与写在音符后面不同。"""
+        return (len(current_measure) == tuplet_at if open_tuplet
+                else bool(current_measure and current_measure[-1].tuplet))
 
     def reject_unclosed_tuplet() -> None:
         """A tuplet has to end in the measure it began in: the model keeps it on that measure's notes."""
@@ -414,6 +441,7 @@ def parse_jianpu_ly_text(body: str) -> JianpuDoc:
             continue
         if text == 'NextPart':
             reject_unclosed_repeats(word)
+            reject_unclosed_slur()
             reject_orphaned_marks()
             flush_pending_defensively()
             current_section = None
@@ -439,6 +467,7 @@ def parse_jianpu_ly_text(body: str) -> JianpuDoc:
             # 拍号总是开启一个新 section——真实文件里 NextPart 后一定紧跟一条
             # 拍号行（§1.6 更正），开局第一条拍号行同理开启第 0 个 section。
             reject_unclosed_repeats(word)
+            reject_unclosed_slur()
             reject_orphaned_marks()
             flush_pending_defensively()
             # 前面没有未结束的分段（开头或刚过 NextPart）才是新声部；否则是声部内换拍号。
@@ -455,11 +484,22 @@ def parse_jianpu_ly_text(body: str) -> JianpuDoc:
         if current_section is None:
             # 拍号缺失（不应发生在真实文件里,但要给出可定位的错误而不是 None 解引用）
             raise JianpuParseError('小节内容出现在拍号声明之前', word.line, word.col, text)
+        if text in ('(', ')'):
+            on = current_measure[-1] if current_measure else None
+            if on is None or on.is_rest or on.symbol == '-' or follows_tuplet_bracket():
+                raise JianpuParseError('圆滑线的括号要紧跟在音符后面（在延音横线之前）', word.line, word.col, text)
+            if text == '(':
+                if open_slur is not None:
+                    raise JianpuParseError('上一条圆滑线还没有结束，不能再开始一条', word.line, word.col, text)
+                on.slur_start, open_slur, slur_from = True, word, on
+            else:
+                if open_slur is None or slur_from is on:
+                    raise JianpuParseError('多出来的 )，前面的音符上没有圆滑线可以结束', word.line, word.col, text)
+                on.slur_end, open_slur = True, None
+            continue
         if text.startswith('\\'):
             _check_mark_name(word)
-            # 紧跟在 3[ 或 ] 后面的记号 LilyPond 另行处理，落点与写在音符后面不同
-            if (open_tuplet and len(current_measure) == tuplet_at) or (
-                    not open_tuplet and current_measure and current_measure[-1].tuplet):
+            if follows_tuplet_bracket():
                 raise JianpuParseError('记号要写在连音里的音符后面', word.line, word.col, word.text)
             if current_measure:
                 _attach_mark(current_measure[-1], word)
@@ -475,6 +515,7 @@ def parse_jianpu_ly_text(body: str) -> JianpuDoc:
         pending_marks.clear()
 
     reject_unclosed_tuplet()
+    reject_unclosed_slur()
     reject_unclosed_repeats(words[-1] if words else None)
     reject_orphaned_marks()
     flush_pending_defensively()

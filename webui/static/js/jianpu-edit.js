@@ -12,7 +12,8 @@
 //   doc  = { title, composer, key_header, tempo, sections: [section, ...] }
 //   sect = { time_sig, measures: [[note, ...], ...] }
 //   note = { symbol, accidental, upper_dots, lower_dots, duration, duration_dots,
-//            midi, is_rest, lyrics, dynamic, hairpin_start, hairpin_end, tuplet, tuplet_end }
+//            midi, is_rest, lyrics, dynamic, hairpin_start, hairpin_end, tuplet, tuplet_end,
+//            slur_start, slur_end }
 //
 // 新字段不需要在这一侧逐个登记：cloneNote 用展开运算整份复制，命令只改自己负责
 // 的那几个字段，所以 lyrics（5.2.5）和力度/渐强渐弱（6.1a）都会原样活过图形编辑。真正
@@ -24,6 +25,7 @@
 
 import { DYNAMIC_MARKS } from './jianpu-lint.js';
 import { headerRepeats, putRepeats, shiftRepeats } from './jianpu-repeats.js';
+import { slurFixes, wholeSlurs } from './jianpu-slurs.js';
 import { cutNotes, quarters, restFor, tupletAt, withTupletRests } from './jianpu-tuplets.js';
 
 /** 渐强 '<' / 渐弱 '>'，或 '' 表示这个音符上没有起点。 */
@@ -585,6 +587,8 @@ export class EditHistory {
       }
       inverses.push(inverse);
     }
+    // 圆滑线要两头都在：不论刚才改的是什么，在这一处收拾
+    for (const cmd of slurFixes(this.doc)) inverses.push(applyCommand(this.doc, cmd));
     this._undo.push({ cmds: inverses, mark });
     // 撤销之后又做了新改动，原来的"未来"已经不成立了——保留它会让重做重放到
     // 一个不存在的分支上。这是编辑器的通用语义。
@@ -718,7 +722,9 @@ export function extractFragment(doc, sectionIndex, span) {
     const picked = measures
       .slice(span.startMeasure, span.endMeasure + 1)
       .map((m) => m.map(cloneNote));
-    return picked.length ? { aligned: true, measures: picked } : null;
+    const notes = wholeSlurs(picked.flat());
+    let at = 0;
+    return picked.length ? { aligned: true, measures: picked.map((m) => notes.slice(at, at += m.length)) } : null;
   }
   const notes = [];
   for (let m = span.startMeasure; m <= span.endMeasure; m++) {
@@ -728,7 +734,7 @@ export function extractFragment(doc, sectionIndex, span) {
     const to = m === span.endMeasure ? span.endIndex : measure.length - 1;
     notes.push(...cutNotes(measure, from, to));
   }
-  return notes.length ? { aligned: false, notes } : null;
+  return notes.length ? { aligned: false, notes: wholeSlurs(notes) } : null;
 }
 
 /**

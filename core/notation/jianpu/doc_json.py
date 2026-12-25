@@ -139,6 +139,8 @@ def _note_from_raw(raw: Any) -> JianpuNote:
         hairpin_end=raw.get('hairpin_end') is True,
         tuplet=max(0, _as_int(raw.get('tuplet'))),
         tuplet_end=raw.get('tuplet_end') is True,
+        slur_start=raw.get('slur_start') is True,
+        slur_end=raw.get('slur_end') is True,
     )
 
 

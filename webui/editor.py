@@ -30,6 +30,7 @@ from core.notation.jianpu import (
     jianpu_doc_from_dict,
     jianpu_doc_to_dict,
     jianpu_section_to_render_json,
+    lyric_line_tokens,
     parse_jianpu_ly_text,
     repeat_marks_from_raw,
     score_header,
@@ -95,10 +96,11 @@ def _writeback_losses(body: str, doc) -> dict:
 
     From 阶段5.3b on, the model is the source of truth: the first graphical
     edit re-serializes the whole document, so anything the parser did not put
-    into the model simply is not written back. Two things are in that bucket —
+    into the model simply is not written back. Three things are in that bucket —
     whole-line ``%`` comments (``parser._tokenize`` skips them outright) and
     the original line layout (the serializer always writes four measures to a
-    line). Neither is recoverable afterwards.
+    line), and syllables past the last note that can sing them (a slur's later
+    notes cannot). None is recoverable afterwards.
 
     Rather than guess from the file's shape, this asks the real serializer what
     it would produce and compares. That keeps the warning exactly as accurate
@@ -118,6 +120,9 @@ def _writeback_losses(body: str, doc) -> dict:
     def layout(text: str) -> list[int]:
         return [ln.count('|') for ln in text.split('\n') if '|' in ln]
 
+    def syllables(text: str) -> int:
+        return sum(token not in ('_', '-') for ln in text.split('\n') for token in lyric_line_tokens(ln.strip()))
+
     try:
         regenerated = build_jianpu_ly_text_from_doc(doc)
     except Exception:  # noqa: BLE001 — a broken check must not block opening a file
@@ -128,6 +133,8 @@ def _writeback_losses(body: str, doc) -> dict:
         losses['comments'] = lost
     if layout(body) != layout(regenerated):
         losses['layout'] = True
+    if syllables(body) > syllables(regenerated):
+        losses['syllables'] = syllables(body) - syllables(regenerated)
     return losses
 
 
