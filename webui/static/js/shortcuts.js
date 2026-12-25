@@ -28,6 +28,8 @@ export const SHORTCUTS = [
   { id: 'lyrics', group: 'select', mode: 'select', ctrl: true, keys: ['l'], show: 'Ctrl+L', label: 'w.ed.key.lyrics' },
   { id: 'select-prev', group: 'select', mode: 'select', keys: ['ArrowLeft'], show: '←', label: 'w.ed.key.select_prev' },
   { id: 'select-next', group: 'select', mode: 'select', keys: ['ArrowRight'], show: '→', label: 'w.ed.key.select_next' },
+  { id: 'select-all', group: 'select', mode: 'select', ctrl: true, keys: ['a'], show: 'Ctrl+A', label: 'w.ed.key.select_all' },
+  { id: 'cut', group: 'select', mode: 'select', ctrl: true, keys: ['x'], show: 'Ctrl+X', label: 'w.ed.key.cut' },
 
   { id: 'input-mode', group: 'input', keys: ['N'], show: 'Shift+N', label: 'w.ed.key.input_mode', differs: 'w.ed.key.ms_input' },
   { id: 'insert-note', group: 'input', mode: 'input', keys: ['0', ...DIGITS], show: '0 – 7', label: 'w.ed.key.insert_note', differs: 'w.ed.key.ms_digits' },
@@ -41,6 +43,10 @@ export const SHORTCUTS = [
   { id: 'cursor-next', group: 'input', mode: 'input', keys: ['ArrowRight'], show: '→', label: 'w.ed.key.cursor_next' },
   { id: 'take-back', group: 'input', mode: 'input', keys: ['Backspace'], show: 'Backspace', label: 'w.ed.key.take_back' },
 
+  { id: 'measure-prev', group: 'measure', ctrl: true, keys: ['ArrowLeft'], show: 'Ctrl+←', label: 'w.ed.key.measure_prev' },
+  { id: 'measure-next', group: 'measure', ctrl: true, keys: ['ArrowRight'], show: 'Ctrl+→', label: 'w.ed.key.measure_next' },
+  { id: 'to-start', group: 'measure', keys: ['Home'], show: 'Home', label: 'w.ed.key.to_start' },
+  { id: 'to-end', group: 'measure', keys: ['End'], show: 'End', label: 'w.ed.key.to_end' },
   { id: 'insert-measure', group: 'measure', keys: ['Enter'], show: 'Enter', label: 'w.ed.key.insert_measure', differs: 'w.ed.key.ms_enter' },
   { id: 'delete-measure', group: 'measure', ctrl: true, keys: ['Delete', 'Backspace'], show: 'Ctrl+Delete', label: 'w.ed.key.delete_measure' },
   { id: 'copy', group: 'measure', ctrl: true, keys: ['c'], show: 'Ctrl+C', label: 'w.ed.key.copy' },
@@ -71,7 +77,7 @@ export const CONTEXT_MENU = {
     [{ id: 'longer' }, { id: 'shorter' }, { id: 'dot' }],
     [{ id: 'sharp' }, { id: 'flat' }, { id: 'natural' }, { id: 'octave-up' }, { id: 'octave-down' }],
     [{ id: 'palette', label: 'w.ed.menu.marks' }, { id: 'lyrics', label: 'w.ed.menu.lyrics' }],
-    [{ id: 'copy', label: 'w.ed.menu.copy' }, { id: 'paste', label: 'w.ed.menu.paste' }, { id: 'delete-note' }],
+    [{ id: 'cut', label: 'w.ed.menu.cut' }, { id: 'copy', label: 'w.ed.menu.copy' }, { id: 'paste', label: 'w.ed.menu.paste' }, { id: 'delete-note' }],
     [{ id: 'insert-measure' }, { id: 'delete-measure' }],
   ],
   measure: [

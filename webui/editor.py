@@ -39,6 +39,7 @@ from core.notation.jianpu import (
 from core.render.renderer import (
     parse_jianpu_meta_comment,
     render_editor_txt_to_pdf,
+    render_midi_from_renders,
     with_meta_line_starts,
     with_meta_repeats,
 )
@@ -482,6 +483,19 @@ class EditorService:
         if not flat.exists():
             return {'ok': False, 'error': 'no_preview'}
         return self._copy_to_output(flat, stem)
+
+    def export_midi(self, body: str) -> dict:
+        """Write the current buffer to ``Output/`` as MIDI, as the editor plays it.
+
+        Named like the exported PDF, so the MIDI of the conversion the score came from is kept.
+        """
+        data = self.graphical_render_data(body)
+        if not data['ok'] or self._current is None:
+            return data
+        dest = output_dir(None) / f'{_score_stem(self._current)}_jianpu.mid'
+        if not render_midi_from_renders(data['renders'], dest):
+            return {'ok': False, 'error': 'midi'}
+        return {'ok': True, 'dest': str(dest)}
 
     @staticmethod
     def _copy_to_output(pdf: Path, stem: str) -> dict:

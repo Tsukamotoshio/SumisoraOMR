@@ -5,7 +5,7 @@ import { $, t, toast } from './core.js';
 import { jianpuPlayer, activeNotesAt } from './jianpu-play.js';
 import { ed } from './editor-state.js';
 import { edReveal } from './editor-score.js';
-import { edSeekToSelection } from './editor-select.js';
+import { edSeekToSelection, edSelectionRange } from './editor-select.js';
 
 // ── 播放控件（阶段4.1）───────────────────────────────────────────────────────
 function edFmtTime(sec) {
@@ -15,7 +15,7 @@ function edFmtTime(sec) {
 
 export function edSyncTransport() {
   // 播放条在谱面工具条里常驻（8.0c），音频没准备好时置灰，不隐藏——隐藏会让工具条跳动。
-  const ready = !!jianpuPlayer.duration;
+  const ready = !!jianpuPlayer.notes.length;
   $('ed-gr-play').disabled = !ready;
   $('ed-gr-stop').disabled = !ready;
   const playing = jianpuPlayer.isPlaying;
@@ -76,13 +76,42 @@ jianpuPlayer.onstate = () => {
   if (!jianpuPlayer.isPlaying) edClearHighlight();
 };
 
+// ── 播放选项（阶段8.8）────────────────────────────────────────────────────────
+let edLooping = false;
+
+/** What a loop goes over: the selected notes when there are several, else the whole score. */
+function edLoopRange() {
+  const range = ed.inputMode ? null : edSelectionRange();
+  const notes = range && range.to > range.from ? ed.sectionNotes[range.section].slice(range.from, range.to + 1) : [];
+  const timed = jianpuPlayer.notes.filter((n) => n.section === range?.section && notes.includes(n.note));
+  if (!timed.length) return { from: 0, to: jianpuPlayer.duration };
+  const last = timed[timed.length - 1];
+  return { from: timed[0].t, to: last.t + last.dur };
+}
+
+$('ed-play-rate').addEventListener('change', (e) => jianpuPlayer.setRate(Number(e.target.value)));
+$('ed-play-metronome').addEventListener('change', (e) => jianpuPlayer.setMetronome(e.target.checked));
+$('ed-play-loop').addEventListener('change', (e) => {
+  edLooping = e.target.checked;
+  jianpuPlayer.setLoop(edLooping ? edLoopRange() : null);
+});
+$('ed-playpop').addEventListener('beforetoggle', () => {
+  const box = $('ed-gr-playopts').getBoundingClientRect();
+  $('ed-playpop').style.left = `${box.left}px`;
+  $('ed-playpop').style.top = `${box.bottom + 6}px`;
+});
+
 $('ed-gr-play').addEventListener('click', async () => {
   // play() 是 async（要等合成器脚本加载 + AudioContext.resume），所以这里显式
   // 分支 await，而不是调同步的 toggle()——否则加载/恢复失败会变成无人接管的
   // unhandled rejection，用户只看到按钮没反应。
   try {
     if (jianpuPlayer.isPlaying) jianpuPlayer.pause();
-    else { edSeekToSelection(); await jianpuPlayer.play(); }
+    else {
+      edSeekToSelection();
+      jianpuPlayer.setLoop(edLooping ? edLoopRange() : null);
+      await jianpuPlayer.play();
+    }
   } catch (e) {
     toast(t('w.ed.play_failed', { e: String(e) }));
   }

@@ -126,6 +126,18 @@ export function edMoveCursor(delta) {
   edRenderCursor();
 }
 
+/** Moves the cursor to the start of another measure; past the last one, to the end of the part. */
+export function edMoveCursorByMeasure(delta) {
+  if (!ed.cursor || !ed.doc) return;
+  ed.playElsewhere = true;
+  const { section, measure, index } = ed.cursor;
+  const last = measure + delta >= ed.doc.sections[section].measures.length;
+  if (last) ed.cursor = { section, measure: Infinity, index: Infinity };
+  else ed.cursor = { section, measure: Math.max(0, measure + (delta < 0 && index > 0 ? delta + 1 : delta)), index: 0 };
+  edNormalizeCursor();
+  edRenderCursor();
+}
+
 /** *at*: the slot to start entering from; the selected note when left out. */
 export function edSetInputMode(on, at = null) {
   ed.inputMode = !!on;

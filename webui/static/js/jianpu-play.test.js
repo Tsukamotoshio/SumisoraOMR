@@ -5,7 +5,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { activeNotesAt, buildTimeline } from './jianpu-play.js';
+import { JianpuPlayer, activeNotesAt, beatsOf, buildTimeline } from './jianpu-play.js';
 
 /** Minimal stand-in for one section of what editor_graphical_data returns. */
 function section(notes, qpm = 120, ) {
@@ -85,9 +85,9 @@ test('falls back to 120 qpm when a section carries no tempo', () => {
 });
 
 test('empty and missing input produce an empty timeline rather than throwing', () => {
-  assert.deepEqual(buildTimeline([]), { notes: [], duration: 0 });
-  assert.deepEqual(buildTimeline(undefined), { notes: [], duration: 0 });
-  assert.deepEqual(buildTimeline([section([])]), { notes: [], duration: 0 });
+  assert.deepEqual(buildTimeline([]), { notes: [], duration: 0, clicks: [] });
+  assert.deepEqual(buildTimeline(undefined), { notes: [], duration: 0, clicks: [] });
+  assert.deepEqual(buildTimeline([section([])]), { notes: [], duration: 0, clicks: [] });
 });
 
 test('timeline entries carry their section index and original quarter-note note', () => {
@@ -148,4 +148,68 @@ test('activeNotesAt: overlapping notes in one section resolve to the latest onse
   ])]);
   assert.equal(activeNotesAt(notes, 1.2).get(0).pitch, 72);
   assert.equal(activeNotesAt(notes, 0.4).get(0).pitch, 60, 'before the later note starts');
+});
+
+// ── speed, loop, metronome (stage 8.8) ───────────────────────────────────────
+/** *measures* measures of 4/4 at 60 qpm, a quarter note on every beat. */
+const quarters = (measures) => ({
+  ...section(Array.from({ length: measures * 4 }, (_, i) => ({ start: i, length: 1, pitch: 60 + i })), 60),
+  timeSignatures: [{ numerator: 4, denominator: 4 }], totalLength: measures * 4,
+  slots: Array.from({ length: measures * 4 }, (_, i) => ({ start: i, ref: { measure: Math.floor(i / 4), index: i % 4 } })),
+});
+
+/** Plays *player* for *seconds* against a clock of our own: every note-on as [when, pitch], and the position at each tick. */
+async function playFor(player, seconds) {
+  const ctx = { currentTime: 0, state: 'running' };
+  const on = [];
+  const positions = [];
+  player.synth = { getAudioContext: () => ctx, send: ([status, pitch, velocity], t) => { if (status >> 4 === 9 && velocity) on.push([Math.round((t - 0.06) * 1000) / 1000, pitch]); } };
+  await player.play();
+  clearInterval(player._timer);
+  for (; ctx.currentTime < seconds && player.isPlaying; ctx.currentTime += 0.025) { player._schedule(); positions.push(player.positionSec); }
+  return { on, positions };
+}
+
+test('a section that does not open a part goes on where the one before it ended', () => {
+  const { notes, duration } = buildTimeline([quarters(1), { ...quarters(1), opensPart: false }, { ...quarters(1), opensPart: true }]);
+  assert.deepEqual([0, 1, 2].map((i) => notes.find((n) => n.section === i).t), [0, 4, 0]);
+  assert.equal(duration, 8);
+  assert.equal(notes.filter((n) => n.t < 4).length, 8, 'the second part sounds with the first');
+});
+
+test('the metronome beats in the time signature\'s unit, a pickup counted back from its barline', () => {
+  assert.deepEqual(beatsOf(quarters(1)).map((b) => b.strong), [true, false, false, false]);
+  const pickup = { timeSignatures: [{ numerator: 6, denominator: 8 }], totalLength: 4, barOffsets: { 0: 2 },
+    slots: [{ start: 0, ref: { measure: 0, index: 0 } }, { start: 1, ref: { measure: 1, index: 0 } }] };
+  assert.deepEqual(beatsOf(pickup).map((b) => [b.at, b.strong]),
+    [[0, false], [0.5, false], [1, true], [1.5, false], [2, false], [2.5, false], [3, false], [3.5, false]]);
+});
+
+test('clicks are only heard with the metronome on', async () => {
+  const player = new JianpuPlayer();
+  player.load([quarters(1)]);
+  assert.deepEqual((await playFor(player, 5)).on.map(([, pitch]) => pitch), [60, 61, 62, 63]);
+  player.setMetronome(true);
+  const { on } = await playFor(player, 5);
+  assert.deepEqual(on.filter(([, pitch]) => pitch >= 76), [[0, 76], [1, 77], [2, 77], [3, 77]]);
+});
+
+test('half the speed takes twice the time, and the position stays in score seconds', async () => {
+  const player = new JianpuPlayer();
+  player.load([quarters(1)]);
+  player.setRate(0.5);
+  const { on, positions } = await playFor(player, 20);
+  assert.deepEqual(on.map(([t]) => t), [0, 2, 4, 6]);
+  assert.ok(positions.length * 0.025 > 7.9 && Math.max(...positions) <= 4);
+});
+
+test('a loop repeats without a gap, and the position runs through it each time', async () => {
+  const player = new JianpuPlayer();
+  player.load([quarters(2)]);
+  player.setLoop({ from: 2, to: 4 });
+  const { on, positions } = await playFor(player, 6.1);
+  assert.deepEqual(on.slice(0, 6), [[0, 62], [1, 63], [2, 62], [3, 63], [4, 62], [5, 63]]);
+  assert.ok(positions.every((p) => p >= 2 - 0.07 && p <= 4 + 1e-6));
+  assert.ok(positions.filter((p, i) => i && p < positions[i - 1]).length >= 2, 'back to the start at each pass');
+  assert.ok(player.isPlaying, 'it does not end by itself');
 });

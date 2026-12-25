@@ -33,35 +33,68 @@ const START_LEAD_SEC = 0.06;
 /** MIDI 通道 9（0 基）在 GM 里固定是打击乐，分配声部时必须跳过。 */
 const DRUM_CHANNEL = 9;
 
+/** 节拍器：GM 打击乐的高、低木鱼。 */
+const CLICK_STRONG = 76;
+const CLICK_WEAK = 77;
+
+/** The metronome's beats of one section, in quarters from its start: every unit of its time signature, `strong` where a bar begins. */
+export function beatsOf(render) {
+  const { numerator = 4, denominator = 4 } = (render.timeSignatures || [])[0] || {};
+  const unit = 4 / denominator;
+  const starts = (render.slots || []).filter((s) => s.ref && s.ref.index === 0);
+  return starts.flatMap(({ start, ref }, i) => {
+    const end = i + 1 < starts.length ? starts[i + 1].start : render.totalLength;
+    const into = (render.barOffsets || {})[ref.measure] || 0;      // 弱起、被反复切开的小节从中途开始
+    const beats = [];
+    for (let k = Math.ceil(into / unit - 1e-6); start + k * unit - into < end - 1e-6; k++) {
+      beats.push({ at: start + k * unit - into, strong: k % numerator === 0 });
+    }
+    return beats;
+  });
+}
+
 /**
  * 把 `renders`（每个 NextPart 分段一项）摊平成一条按时间排序的音符事件表。
- * 每个分段占一个 MIDI 通道，这样多声部同时发声不会互相掐断。
+ * 每个分段占一个 MIDI 通道，这样多声部同时发声不会互相掐断。`opensPart` 为假的分段
+ * （声部内换了拍号）接在上一段后面，不与它同时响。
  *
  * 每条事件除了发声要用的秒数信息，还带上 `section`（第几个分段）与 `note`
  * （原始的、以"拍"为单位的音符对象）——阶段4.2 的播放高亮要拿它去调对应
  * renderer 的 `redraw(note, true)`，那个 API 吃的正是拍单位的原始对象。
  * @param {Array<object>} renders
- * @returns {{notes: Array<{t:number, dur:number, pitch:number, ch:number, section:number, note:object}>, duration:number}}
+ * @returns {{notes: Array<{t:number, dur:number, pitch:number, ch:number, section:number, note:object}>, duration:number,
+ *   clicks: Array<{t:number, dur:number, pitch:number, ch:number}>}}
  */
 export function buildTimeline(renders) {
   const notes = [];
+  const clicks = [];
   let duration = 0;
+  let at = 0;
+  let part = -1;
   (renders || []).forEach((render, sectionIdx) => {
     const qpm = (render.tempos && render.tempos[0] && render.tempos[0].qpm) || 120;
     const secPerQuarter = 60 / qpm;
+    if (sectionIdx === 0 || render.opensPart !== false) { at = 0; part += 1; }
     // 通道 0..15，跳过打击乐通道；分段多于 15 个时回绕（真实文件最多 3-4 个分段，
     // 回绕只是别让下标越界，不是正经的声部管理）。
     let ch = sectionIdx % 15;
     if (ch >= DRUM_CHANNEL) ch += 1;
     for (const n of render.notes || []) {
-      const t = n.start * secPerQuarter;
+      const t = at + n.start * secPerQuarter;
       const dur = n.length * secPerQuarter;
       notes.push({ t, dur, pitch: n.pitch, ch, section: sectionIdx, note: n });
       duration = Math.max(duration, t + dur);
     }
+    if (part === 0) {      // 各声部的小节是对齐的，按第一个声部打拍子
+      for (const beat of beatsOf(render)) {
+        clicks.push({ t: at + beat.at * secPerQuarter, dur: 0.05, pitch: beat.strong ? CLICK_STRONG : CLICK_WEAK, ch: DRUM_CHANNEL });
+      }
+    }
+    at += (render.totalLength || 0) * secPerQuarter;
+    duration = Math.max(duration, at);      // 末尾的休止也算，循环全曲时才接得上拍
   });
   notes.sort((a, b) => a.t - b.t);
-  return { notes, duration };
+  return { notes, duration, clicks };
 }
 
 /**
@@ -92,10 +125,14 @@ export class JianpuPlayer {
     this.synth = null;
     this.notes = [];
     this.duration = 0;
+    this.rate = 1;           // 速度的倍数；位置一律是谱面上的秒，与它无关
+    this.metronome = false;
+    this.loop = null;        // { from, to }（谱面上的秒）：放到 to 就接着从 from 放
+    this._events = [];       // 音符与节拍器，按时间排序
     this._playing = false;
     this._timer = 0;
-    this._nextIdx = 0;      // 下一个待调度的音符下标
-    this._originCtxTime = 0; // 乐谱 0 秒对应的 AudioContext 时刻
+    this._nextIdx = 0;      // 下一个待调度的事件下标
+    this._originCtxTime = 0; // 乐谱 0 秒对应的 AudioContext 时刻（循环时：正在调度的那一遍的）
     this._pausedAt = 0;      // 暂停时的乐谱位置（秒）
     this._channels = new Set();
     /** 状态变化回调（播放/暂停/停止/自然结束都会触发），供 UI 更新按钮。 */
@@ -105,10 +142,13 @@ export class JianpuPlayer {
   /** 换谱：停掉当前播放并装载新的时间轴。 */
   load(renders) {
     this.stop();
-    const { notes, duration } = buildTimeline(renders);
+    const { notes, duration, clicks } = buildTimeline(renders);
     this.notes = notes;
     this.duration = duration;
-    this._channels = new Set(notes.map((n) => n.ch));
+    this.loop = null;
+    // 同一时刻先发音符：顺序无关听感，只图稳定
+    this._events = [...notes, ...clicks.filter((c) => c.t < duration)].sort((a, b) => a.t - b.t);
+    this._channels = new Set(this._events.map((n) => n.ch));
     this._pausedAt = 0;
   }
 
@@ -118,7 +158,27 @@ export class JianpuPlayer {
   get positionSec() {
     if (!this._playing || !this.synth) return this._pausedAt;
     const ctx = this.synth.getAudioContext();
-    return Math.max(0, Math.min(this.duration, ctx.currentTime - this._originCtxTime));
+    let pos = (ctx.currentTime - this._originCtxTime) * this.rate;
+    // 循环的下一遍提前调度，时钟已经挪过去了，听到的还是上一遍的结尾
+    if (this.loop && this._wrapped && pos < this.loop.from) pos = this.loop.to - ((this.loop.from - pos) % (this.loop.to - this.loop.from));
+    return Math.max(0, Math.min(this.duration, pos));
+  }
+
+  /** Changes the speed, in the middle of playing too. */
+  setRate(rate) { this._reanchor(() => { this.rate = rate; }); }
+
+  setMetronome(on) { this._reanchor(() => { this.metronome = on; }); }
+
+  /** Loops over { from, to }, in seconds of the score; null plays on to the end. */
+  setLoop(loop) { this._reanchor(() => { this.loop = loop; }); }
+
+  /** 改播放方式：已经预约给合成器的音按旧方式排的，所以停下、改、从原处接着放。 */
+  _reanchor(change) {
+    const at = this.positionSec;
+    const wasPlaying = this._playing;
+    if (wasPlaying) this._teardown();
+    change();
+    if (wasPlaying) { this._pausedAt = at; this.play(); }
   }
 
   async play() {
@@ -131,14 +191,21 @@ export class JianpuPlayer {
     // 浏览器自动播放策略：AudioContext 可能是 suspended，必须在用户手势里恢复。
     if (ctx.state === 'suspended') await ctx.resume();
 
-    // 从暂停处继续：把"乐谱 0 秒"锚到过去，使得 now - origin == pausedAt。
-    this._originCtxTime = ctx.currentTime + START_LEAD_SEC - this._pausedAt;
-    this._nextIdx = this.notes.findIndex((n) => n.t >= this._pausedAt);
-    if (this._nextIdx < 0) this._nextIdx = this.notes.length;
+    if (this.loop && (this._pausedAt < this.loop.from || this._pausedAt >= this.loop.to)) this._pausedAt = this.loop.from;
+    // 从暂停处继续：把"乐谱 0 秒"锚到过去，使得 (now - origin) × rate == pausedAt。
+    this._originCtxTime = ctx.currentTime + START_LEAD_SEC - this._pausedAt / this.rate;
+    this._nextIdx = this._firstFrom(this._pausedAt);
+    this._wrapped = false;
     this._playing = true;
     this._emit();
     this._schedule();
     this._timer = setInterval(() => this._schedule(), SCHEDULER_TICK_MS);
+  }
+
+  /** 从谱面第 *sec* 秒起的第一个事件。 */
+  _firstFrom(sec) {
+    const i = this._events.findIndex((n) => n.t >= sec - 1e-6);
+    return i < 0 ? this._events.length : i;
   }
 
   pause() {
@@ -193,19 +260,31 @@ export class JianpuPlayer {
     if (!this._playing || !this.synth) return;
     const ctx = this.synth.getAudioContext();
     const horizon = ctx.currentTime + SCHEDULE_AHEAD_SEC;
-    while (this._nextIdx < this.notes.length) {
-      const n = this.notes[this._nextIdx];
-      const onAt = this._originCtxTime + n.t;
+    const { loop } = this;
+    for (;;) {
+      const n = this._events[this._nextIdx];
+      if (loop && (!n || n.t >= loop.to - 1e-6)) {      // 这一遍排完了：接上下一遍，中间不留缝
+        const next = this._originCtxTime + (loop.to - loop.from) / this.rate;
+        if (next + loop.from / this.rate > horizon) break;
+        this._originCtxTime = next;
+        this._nextIdx = this._firstFrom(loop.from);
+        this._wrapped = true;
+        continue;
+      }
+      if (!n) break;
+      const onAt = this._originCtxTime + n.t / this.rate;
       if (onAt > horizon) break;
+      this._nextIdx += 1;
+      if (n.ch === DRUM_CHANNEL && !this.metronome) continue;
+      const dur = (loop ? Math.min(n.dur, loop.to - n.t) : n.dur) / this.rate;
       // tinysynth 的 send(msg, t)：tsmode 默认 0，t 即 AudioContext 绝对秒数
       // （见 vendor 里的 _tsConv），所以可以直接按采样精度预约。
       this.synth.send([0x90 | n.ch, n.pitch, 80], onAt);
-      this.synth.send([0x80 | n.ch, n.pitch, 0], onAt + Math.max(0.02, n.dur * 0.98));
-      this._nextIdx += 1;
+      this.synth.send([0x80 | n.ch, n.pitch, 0], onAt + Math.max(0.02, dur * 0.98));
     }
     // 全部音符都已调度且最后一个也放完了 → 自然结束，复位到开头。
-    if (this._nextIdx >= this.notes.length
-        && ctx.currentTime - this._originCtxTime >= this.duration) {
+    if (!loop && this._nextIdx >= this._events.length
+        && (ctx.currentTime - this._originCtxTime) * this.rate >= this.duration) {
       this._pausedAt = 0;
       this._teardown();
       this._emit();

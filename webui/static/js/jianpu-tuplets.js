@@ -64,6 +64,17 @@ export function deleteCommands(doc, refs) {
   return cmds;
 }
 
+/** The commands that cut *span* (see selectionSpan) of a section: rests take the place of all it holds. */
+export function cutCommands(doc, section, span) {
+  return doc.sections[section].measures.slice(span.startMeasure, span.endMeasure + 1).flatMap((measure, i) => {
+    const m = span.startMeasure + i;
+    const from = m === span.startMeasure ? span.startIndex : 0;
+    const to = m === span.endMeasure ? span.endIndex : measure.length - 1;
+    return measure.slice(from, to + 1).map((note, k) => ({ note, index: from + k })).filter(({ note }) => !note.is_rest)
+      .map(({ note, index }) => ({ type: 'restore_note', ref: { section, measure: m, index }, note: restFor(note) }));
+  });
+}
+
 /** *span* (see selectionSpan) widened to the rests of the tuplets it holds every note of. */
 export function withTupletRests(measures, span) {
   const head = measures[span.startMeasure];

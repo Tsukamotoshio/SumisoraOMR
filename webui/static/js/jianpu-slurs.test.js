@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { slurCommands, slurredNotes } from './jianpu-slurs.js';
 import { EditHistory, extractFragment, noteRef, pasteNotesCommands, selectionSpan } from './jianpu-edit.js';
-import { deleteCommands } from './jianpu-tuplets.js';
+import { cutCommands, deleteCommands } from './jianpu-tuplets.js';
 
 /** Measures from jianpu text, quarters only: `1 ( 2 la ) | 0 -`; a word after a note is its syllable. */
 function docOf(text) {
@@ -54,6 +54,13 @@ test('it takes the place of those it overlaps and joins those it touches', () =>
   assert.equal(after('1 ( 2 ) 3 ( 4 )', slur(0, 3)), '1 ( 2 3 4 )');
   assert.equal(after('1 ( 2 ) 3 4', slur(1, 2)), '1 ( 2 ) ( 3 ) 4');
   assert.equal(after('1 ( 2 ) ( 3 ) 4', slur(1, 1, true)), '1 ( 2 ) 3 4', 'taken off again');
+});
+
+test('a cut leaves rests for all that was copied, dashes included, and no half of a slur', () => {
+  const cut = (m0, i0, m1, i1) => (doc) => cutCommands(doc, 0, selectionSpan(doc, 0, noteRef(0, m0, i0), noteRef(0, m1, i1)));
+  assert.equal(after('5 1 - 2', cut(0, 1, 0, 1)), '5 0 0 2');
+  assert.equal(after('1 - 0 2 | 3 - 4 - | 5 6 7 0', cut(0, 0, 1, 2)), '0 0 0 0 | 0 0 0 0 | 5 6 7 0');
+  assert.equal(after('1 2 ( 3 4 ) | 5', cut(0, 3, 1, 0)), '1 2 3 0 | 0');
 });
 
 test('an edit leaves no half of a slur', () => {

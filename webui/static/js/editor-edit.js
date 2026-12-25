@@ -2,7 +2,7 @@
 'use strict';
 
 import { $, api, t, toast } from './core.js';
-import { deleteCommands } from './jianpu-tuplets.js';
+import { cutCommands, deleteCommands } from './jianpu-tuplets.js';
 import {
   getNote, allRefs, barQuarterLength, blankMeasureNotes, extractFragment, noteRef, orderBatch, pasteMeasuresCommands,
   pasteNotesCommands, selectionSpan, steppedDuration,
@@ -331,12 +331,12 @@ async function edMirrorToSystemClipboard(fragment, section) {
 
 /** Ctrl+C：把选中的音符区间收进剪贴板。 */
 export function edCopySelection() {
-  if (!ed.doc) return;
+  if (!ed.doc) return false;
   const refs = edSelectionRefs();
-  if (!refs) return;
+  if (!refs) return false;
   const span = selectionSpan(ed.doc, refs.section, refs.from, refs.to);
   const fragment = span ? extractFragment(ed.doc, refs.section, span) : null;
-  if (!fragment) return;
+  if (!fragment) return false;
   edClipboard = fragment;
   const count = fragment.aligned
     ? fragment.measures.reduce((sum, m) => sum + m.length, 0)
@@ -344,6 +344,16 @@ export function edCopySelection() {
   edSay(t(fragment.aligned ? 'w.ed.copied_measures' : 'w.ed.copied_notes',
     { n: fragment.aligned ? fragment.measures.length : count }));
   edMirrorToSystemClipboard(fragment, ed.doc.sections[refs.section]);
+  return true;
+}
+
+/** Cuts what copying takes; rests stay in its place, so the measures keep their length. */
+export async function edCutSelection() {
+  const refs = edSelectionRefs();
+  if (!edCopySelection() || !await edConfirmFirstEdit()) return;
+  if (!ed.history.doGroup(cutCommands(ed.doc, refs.section, selectionSpan(ed.doc, refs.section, refs.from, refs.to)))) return;
+  ed.selection = null;
+  await edPushModel(null, 0);
 }
 
 /** Ctrl+V：整小节片段整小节插入；零碎片段按音符流录到光标处（决议甲）。*where*：右键点中的那一格。 */

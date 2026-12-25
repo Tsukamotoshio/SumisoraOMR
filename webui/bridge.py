@@ -355,6 +355,9 @@ class Bridge:
     def editor_export_to_output(self) -> dict:
         return self._editor.export_to_output() if self._editor else {'ok': False}
 
+    def editor_export_midi(self, body: str) -> dict:
+        return self._editor.export_midi(body) if self._editor else {'ok': False}
+
     def editor_export_as_drawn(self, txt_path: str) -> dict:
         """Print the sheets the editor has drawn of *txt_path* into ``#score-print`` to Output/."""
         if self._editor is None or self._window is None:

@@ -240,6 +240,14 @@ $('ed-export').addEventListener('click', async () => {
   else toast(t('w.tp.export_failed', { e: r.error || '' }));
 });
 
+$('ed-export-midi').addEventListener('click', async () => {
+  if (!edLoaded) return;
+  const r = await api().editor_export_midi(await edSettledText());
+  if (r.ok) toast(t('w.ed.exported', { dest: r.dest }));
+  else if (r.error === 'parse_error') toast(t('w.ed.export_midi_unreadable', { line: r.line }), { severity: 'error' });
+  else toast(t('w.tp.export_failed', { e: r.error || '' }));
+});
+
 $('ed-back').addEventListener('click', () => {
   if (edDirty && !confirm(t('w.ed.unsaved_confirm'))) return;
   jianpuPlayer.stop();   // 别让声音跟着用户飘到别的页面去

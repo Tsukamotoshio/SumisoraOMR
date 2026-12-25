@@ -12,10 +12,10 @@ import { edSelectionRange, edSetSelection, edClearSelection, edNoteAt } from './
 import { edOpenLyrics } from './editor-lyrics.js';
 import {
   edFocusedRef, edDrawnIsBehind, edSelectedRefs, edUndoRedo, edEditSelection, edInsertMeasure, edDeleteMeasure,
-  edClipboard, edCopySelection, edPasteClipboard,
+  edClipboard, edCopySelection, edCutSelection, edPasteClipboard,
 } from './editor-edit.js';
 import {
-  edSlotsOf, edRenderCursor, edNormalizeCursor, edMoveCursor, edSetInputMode, edInsertAtCursor, edSetInputAttrs,
+  edSlotsOf, edRenderCursor, edNormalizeCursor, edMoveCursor, edMoveCursorByMeasure, edSetInputMode, edInsertAtCursor, edSetInputAttrs,
   edInputOctave, edInputStep, edInputDot,
 } from './editor-input.js';
 import { edKeyPopOpen, edTimePopOpen, edClosePopovers } from './editor-header.js';
@@ -27,6 +27,37 @@ function edStepSelection(delta, extend) {
   const next = ed.selection.focus + delta;
   if (next < 0 || next >= (ed.sectionNotes[ed.selection.section] || []).length) return false;
   edSetSelection(ed.selection.section, next, extend);
+  return true;
+}
+
+/** The notes to go to by measure (*delta* of -1, 1) or at an end of the part (-Infinity, Infinity), as an index; -1 for none. */
+function edNoteByMeasure(delta) {
+  const { section, focus } = ed.selection;
+  const measures = (ed.sectionNotes[section] || []).map((n) => n.ref.measure);
+  if (delta === -Infinity) return 0;
+  if (delta === Infinity) return measures.length - 1;
+  if (delta > 0) return measures.findIndex((m) => m > measures[focus]);
+  // 不在小节的第一个音上时，先回到它
+  const first = measures.indexOf(measures[focus]);
+  return first < focus ? first : measures.indexOf(measures[focus - 1]);
+}
+
+/** Moves by measure, or to an end: the cursor while entering notes, else the selection (*extend*: its far end). */
+function edMoveByMeasure(delta, extend) {
+  if (ed.inputMode) { edMoveCursorByMeasure(delta); return true; }
+  const index = ed.selection ? edNoteByMeasure(delta) : -1;
+  if (index < 0) return false;
+  edSetSelection(ed.selection.section, index, extend);
+  return true;
+}
+
+/** Every note of the part the selection is in, or of the first. */
+function edSelectAll() {
+  const section = ed.selection ? ed.selection.section : 0;
+  const count = (ed.sectionNotes[section] || []).length;
+  if (!count) return false;
+  edSetSelection(section, 0, false);
+  edSetSelection(section, count - 1, true);
   return true;
 }
 
@@ -72,6 +103,12 @@ const ED_ACTIONS = {
   // at：右键菜单带来的位置，按键事件没有它
   'insert-measure': (e) => edInsertMeasure(e.at),
   'delete-measure': (e) => edDeleteMeasure(e.at),
+  'select-all': () => edSelectAll(),
+  'measure-prev': (e) => edMoveByMeasure(-1, e.shiftKey),
+  'measure-next': (e) => edMoveByMeasure(1, e.shiftKey),
+  'to-start': (e) => edMoveByMeasure(-Infinity, e.shiftKey),
+  'to-end': (e) => edMoveByMeasure(Infinity, e.shiftKey),
+  cut: () => edCutSelection(),
   copy: () => edCopySelection(),
   paste: (e) => edPasteClipboard(e.at),
   play: (e) => ($('ed-gr-play').disabled ? false : void (e.repeat || $('ed-gr-play').click())),
@@ -247,6 +284,13 @@ document.addEventListener('keydown', (e) => {
       e.preventDefault();
       $(document.activeElement === $('ed-keys-close') ? 'ed-keys-body' : 'ed-keys-close').focus();
     }
+    return;
+  }
+  // 播放选项开着时，Esc 也只关它
+  if (e.key === 'Escape' && $('ed-playpop').matches(':popover-open')) {
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    $('ed-playpop').hidePopover();
     return;
   }
   // 阶段 8.0b：窄屏抽屉开着时，Esc 只关抽屉——它是最上层的东西。不能顺带退出录入模式或清掉

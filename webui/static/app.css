@@ -236,6 +236,10 @@ button { font-family: inherit; cursor: default; }
 .grtoolbar .grjump .textinput { width: 64px; height: 28px; padding: 4px 8px; font-size: 12.5px; }   /* 与按钮同高 */
 .grtoolbar .grzoom { flex: none; }
 /* 表头浮层：标题/作曲/速度。工具条上的「表头」按钮或点谱面上画出的标题、作曲打开。 */
+.playpop { position: fixed; inset: auto; margin: 0; width: 190px; padding: 6px 12px; border: 1px solid var(--border); border-radius: 10px;
+  background: var(--card); color: inherit; box-shadow: 0 8px 24px rgb(0 0 0 / .16); font-size: 13px; }
+.playpop label { display: flex; align-items: center; justify-content: space-between; height: 34px; }
+.playpop select { width: 84px; height: 28px; padding: 2px 8px; font-size: 12.5px; }
 .hdrpop { flex-direction: column; align-items: stretch; gap: 10px; width: min(280px, calc(100% - 8px)); padding: 12px; }
 .hdrpop .field.narrow { width: 96px; }
 .pvbtn.wide { width: 52px; font-size: 11px; font-variant-numeric: tabular-nums; }

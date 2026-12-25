@@ -37,7 +37,7 @@ export function edSyncHeaderForm() {
     const el = $(input);
     if (el === document.activeElement) continue;
     const value = ed.doc[field];
-    el.value = value === null || value === undefined ? '' : String(value);
+    el.value = value ? String(value) : '';      // 没写速度时模型里是 0
   }
 }
 
@@ -54,7 +54,7 @@ async function edCommitHeaderField(spec) {
   let value;
   if (spec.numeric) {
     const n = parseInt(el.value, 10);
-    // 速度非法（空、0、负数、文字）就退回模型现值，不写进去——与其存一个
+    // 速度非法（0、负数、文字）或清空就退回模型现值，不写进去——与其存一个
     // 序列化不出来的 tempo，不如让输入框弹回去，用户一眼看得见没生效。
     if (!Number.isFinite(n) || n <= 0) { edSyncHeaderForm(); return; }
     value = n;

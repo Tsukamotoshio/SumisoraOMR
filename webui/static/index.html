@@ -417,6 +417,7 @@
             <button class="chipbtn" id="ed-save" title="保存 (Ctrl+S)" data-i18n-title="w.ed.save_tip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M5 5h11l3 3v11H5z M8 5v5h7V5 M8 20v-6h8v6" stroke-linejoin="round"/></svg><span data-i18n="w.ed.save">保存</span></button>
             <button class="chipbtn accent" id="ed-render" title="" data-i18n-title="w.ed.render_tip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M20 11a8 8 0 1 0-2.3 6.3M20 5v6h-6" stroke-linecap="round" stroke-linejoin="round"/></svg><span data-i18n="w.ed.render">渲染预览</span></button>
             <button class="chipbtn" id="ed-export" title="" data-i18n-title="w.ed.export_tip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 15V3M7 8l5-5 5 5M5 21h14" stroke-linecap="round" stroke-linejoin="round"/></svg><span data-i18n="w.ed.export">导出到输出</span></button>
+            <button class="chipbtn" id="ed-export-midi" title="" data-i18n-title="w.ed.export_midi_tip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="7" cy="18" r="2.5"/><circle cx="17" cy="16" r="2.5"/><path d="M9.5 18V6l10-2v12" stroke-linejoin="round"/></svg><span data-i18n="w.ed.export_midi">导出 MIDI</span></button>
           </div>
           <div class="stage" id="ed-gr-stage">
             <div class="placeholder"><span id="ed-gr-ph" data-i18n="w.ed.empty">从「简谱预览」页对某个文件点「编辑」进入，或点上方「打开」选择 .jianpu.txt</span></div>
@@ -424,6 +425,7 @@
               <div class="grtransport" id="ed-gr-transport">
                 <button class="pvbtn" id="ed-gr-play" title="播放" data-i18n-title="w.ed.play" disabled><svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg></button>
                 <button class="pvbtn" id="ed-gr-stop" title="停止" data-i18n-title="w.ed.stop" disabled><svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="1.5"/></svg></button>
+                <button class="pvbtn" id="ed-gr-playopts" popovertarget="ed-playpop" title="播放选项：速度、循环、节拍器" data-i18n-title="w.ed.playopts"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M4 8h8M18 8h2M4 16h2M12 16h8"/><circle cx="15" cy="8" r="2.5"/><circle cx="9" cy="16" r="2.5"/></svg></button>
                 <span class="lbl num" id="ed-gr-time">0:00 / 0:00</span>
                 <span class="lbl inputmode hidden" id="ed-gr-mode"></span>
               </div>
@@ -459,6 +461,15 @@
                 <span class="lbl" data-i18n="w.ed.hdr_tempo">速度</span>
                 <input type="number" id="ed-hdr-tempo" class="textinput" min="1" max="999" step="1">
               </div>
+            </div>
+            <div class="playpop" id="ed-playpop" popover>
+              <label><span data-i18n="w.ed.play_rate">速度</span>
+                <select id="ed-play-rate" class="textinput">
+                  <option value="0.5">50%</option><option value="0.6">60%</option><option value="0.7">70%</option><option value="0.8">80%</option><option value="0.9">90%</option>
+                  <option value="1" selected>100%</option><option value="1.25">125%</option><option value="1.5">150%</option>
+                </select></label>
+              <label title="选中几个音时循环它们，否则循环全曲" data-i18n-title="w.ed.play_loop_tip"><span data-i18n="w.ed.play_loop">循环</span><input type="checkbox" id="ed-play-loop"></label>
+              <label><span data-i18n="w.ed.play_metronome">节拍器</span><input type="checkbox" id="ed-play-metronome"></label>
             </div>
             <div class="lyricbox hidden" id="ed-lyric">
               <span class="lbl" id="ed-lyric-verse"></span>
