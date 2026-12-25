@@ -9,7 +9,7 @@ import { PdfView } from './pdfview.js';
 import { lintJianpuText, isHeaderLine } from './jianpu-lint.js';
 import { jianpuPlayer, activeNotesAt } from './jianpu-play.js';
 import { PALETTE } from './palette.js';
-import { SHORTCUTS, SHORTCUT_GROUPS, matchShortcut } from './shortcuts.js';
+import { CONTEXT_MENU, SHORTCUTS, SHORTCUT_GROUPS, matchShortcut } from './shortcuts.js';
 import {
   SCORE_FONTS, NOTE_HEIGHT, PAGE_STAFF_LENGTH, FIRST_INDENT, loadScoreFonts, canPage, drawPages, printSheets,
 } from './scorepage.js';
@@ -367,6 +367,7 @@ let edRenders = null;   // 最近一次画上去的投影（缩放拿它重画�
  * 才不会出现"从文本来的画法"和"从模型来的画法"两套逐渐走样的实现。
  */
 async function edDrawRenders(renders, { reload = true } = {}) {
+  edCloseMenu();   // 菜单记着的是旧画面上的位置
   const jr = await edLoadJianpuRenderLib();
   edRenders = renders;
   const container = $('ed-gr-container');
@@ -968,36 +969,45 @@ function edIsDrawnDigit(g) {
   return [...g.querySelectorAll('text')].some((el) => !el.hasAttribute('data-dynamic') && /^[1-7]$/.test(el.textContent));
 }
 
-$('ed-gr-container').addEventListener('click', (e) => {
-  // 点表头、调号、拍号是去改它们（下面另有监听器开浮层），不是点空白处——选区留着。
-  if (e.target.closest && e.target.closest('[data-header], [data-signature]')) return;
-  const staff = e.target.closest ? e.target.closest('.graphical-staff') : null;
+/** The part and the note (an index into edSectionNotes) a drawn element belongs to; null when it is no note. */
+function edNoteAt(el) {
+  const staff = el.closest('.graphical-staff');
   const section = staff ? [...$('ed-gr-container').children].indexOf(staff) : -1;
+  if (section < 0) return null;
   // 歌词画在整行的歌词层里、不在音符分组里（V2i，否则选中框和光标都会被歌词撑大），
   // 点一个字按它记下的起点找回音符。
-  const syllable = e.target.closest ? e.target.closest('text[data-lyric-at]') : null;
-  if (syllable && section >= 0) {
+  const syllable = el.closest('text[data-lyric-at]');
+  if (syllable) {
     const at = parseFloat(syllable.getAttribute('data-lyric-at'));
     const sung = (edSectionNotes[section] || []).findIndex((n) => Math.abs(n.start - at) < 1e-6);
-    if (sung >= 0) edSetSelection(section, sung, e.shiftKey);
-    return;
+    return sung >= 0 ? { section, index: sung } : null;
   }
-  const g = e.target.closest ? e.target.closest('g[data-id]') : null;
-  if (!g || !staff) { edClearSelection(); return; }   // 点空白处 = 取消选择
+  const g = el.closest('g[data-id]');
+  if (!g) return null;
   const id = g.getAttribute('data-id');
-  let index = section >= 0 && edSectionIdIndex[section] ? edSectionIdIndex[section].get(id) : undefined;
+  let index = edSectionIdIndex[section] ? edSectionIdIndex[section].get(id) : undefined;
   // 跨小节延续的音在小节线后被重印成数字（jianpu-ly 的印法，V1h）——它不是独立的音符，
   // 点它就选中它延续的那个音（V1i）。只认画成数字的分组：横线不在此列。
-  if (index === undefined && section >= 0 && edIsDrawnDigit(g)) {
+  if (index === undefined && edIsDrawnDigit(g)) {
     const cut = id.lastIndexOf('-');
     const held = heldNoteIndex(edSectionNotes[section], parseFloat(id.slice(0, cut)), Number(id.slice(cut + 1)));
     if (held >= 0) index = held;
   }
   // 命中的可能是休止符块之类没有对应 render 音符的分组——那些不可选。
-  if (index === undefined) { edClearSelection(); return; }
-  edSetSelection(section, index, e.shiftKey);
+  return index === undefined ? null : { section, index };
+}
+
+$('ed-gr-container').addEventListener('click', (e) => {
+  // 点表头、调号、拍号是去改它们（下面另有监听器开浮层），不是点空白处——选区留着。
+  if (e.target.closest('[data-header], [data-signature]')) return;
+  const hit = edNoteAt(e.target);
+  if (!hit) {   // 点空白处 = 取消选择；没对上音符的歌词除外
+    if (!e.target.closest('text[data-lyric-at]')) edClearSelection();
+    return;
+  }
+  edSetSelection(hit.section, hit.index, e.shiftKey);
   // 点在画出来的力度记号上：选中它的音符，并打开调色板——那里亮着的就是它。
-  if (e.target.closest && e.target.closest('text[data-dynamic]')) edSetPalette(true);
+  if (e.target.closest('text[data-dynamic]')) edSetPalette(true);
 });
 
 // ── 键盘编辑（阶段5.3b）──────────────────────────────────────────────────────
@@ -1037,12 +1047,17 @@ function edReselect(ref, fallbackIndex, lastRef) {
 
 /** 把当前模型送去序列化，并用返回结果刷新两个视图。 */
 function edPushModel(...args) {
-  const push = edSendModel(...args);
+  edPushesOut += 1;
+  const push = edSendModel(...args).finally(() => { edPushesOut -= 1; });
   edPushing = Promise.allSettled([edPushing, push]);
   return push;
 }
 
 let edPushing = Promise.resolve();   // 还在路上的图形编辑
+let edPushesOut = 0;
+
+/** True while the drawn score is behind the model or the text: what is seen there may be something else by now. */
+const edDrawnIsBehind = () => edPushesOut > 0 || edDrawnText !== $('ed-text').value;
 
 /** The text to save or print: waits for a graphical edit still on its way into the text box. */
 async function edSettledText() {
@@ -1442,36 +1457,50 @@ function edCurrentMeasureRef() {
   return ref ? { section: ref.section, measure: ref.measure } : null;
 }
 
-/** 在当前小节之后插入一个空白小节（内容按当前拍号贪心拆成休止符）。 */
-async function edInsertMeasure() {
+/**
+ * Where the selected notes are once *delta* measures have gone in (or out) at measure *from* of *section*:
+ * [first, last], or null with nothing selected or one of them in a measure being taken out.
+ */
+function edSelectionMoved(section, from, delta) {
+  const refs = edSelectedRefs();
+  if (!refs.length) return null;
+  const moved = (ref) => (ref.section === section && ref.measure >= from ? { ...ref, measure: ref.measure + delta } : ref);
+  if (delta < 0 && refs.some((r) => r.section === section && r.measure === from)) return null;
+  return [moved(refs[0]), moved(refs[refs.length - 1])];
+}
+
+/** 在 *at*（缺省为当前小节）之后插入一个空白小节（内容按当前拍号贪心拆成休止符）。 */
+async function edInsertMeasure(at = edCurrentMeasureRef()) {
   if (!edDoc || !edHistory) return;
-  if (!await edConfirmFirstEdit()) return;
-  const at = edCurrentMeasureRef();
   if (!at) return;
+  if (!await edConfirmFirstEdit()) return;
   const section = edDoc.sections[at.section];
   if (!section) return;         // 地址失效（模型刚被换掉）时安静收手，不要抛
   const insertAt = { section: at.section, measure: at.measure + 1 };
   const notes = blankMeasureNotes(barQuarterLength(section.time_sig));
-  const keepRef = edInputMode ? null : edFocusedRef();   // 选择模式下原音符位置不变
+  const kept = edInputMode ? null : edSelectionMoved(at.section, insertAt.measure, 1);   // 选择模式下仍选着原来的音符
   if (!edHistory.do({ type: 'insert_measure', at: insertAt, notes })) return;
   if (edInputMode) edCursor = { section: insertAt.section, measure: insertAt.measure, index: 0 };
-  await edPushModel(keepRef, edSelection ? edSelection.focus : 0);
+  await edPushModel(kept && kept[0], edSelection ? edSelection.focus : 0, kept && kept[1]);
 }
 
-/** 删除当前小节。拒绝删空整个分段的最后一个小节（命令层已经会拒绝，这里
+/** 删除 *at*（缺省为当前小节）。拒绝删空整个分段的最后一个小节（命令层已经会拒绝，这里
  * 只负责删除成功后把选择/光标落到一个仍然存在的位置上）。 */
-async function edDeleteMeasure() {
-  if (!edDoc || !edHistory) return;
+async function edDeleteMeasure(at = edCurrentMeasureRef()) {
+  if (!edDoc || !edHistory || !at) return;
+  const section = edDoc.sections[at.section];
+  if (section && section.measures.length === 1) { toast(t('w.ed.only_measure')); return; }
   if (!await edConfirmFirstEdit()) return;
-  const at = edCurrentMeasureRef();
-  if (!at) return;
-  if (!edHistory.do({ type: 'delete_measure', at })) return;
+  const kept = edSelectionMoved(at.section, at.measure, -1);
+  if (!edHistory.do({ type: 'delete_measure', at: { section: at.section, measure: at.measure } })) return;
   if (edInputMode) {
     edCursor = { section: at.section, measure: at.measure, index: 0 };
     edNormalizeCursor();
     await edPushModel(null, 0);
     return;
   }
+  // 右键删的可以是别处的小节：选区不在里面就留着
+  if (kept) { await edPushModel(kept[0], 0, kept[1]); return; }
   // 被选中的音符连同它所在的小节一起消失了，没有"原位置"可循——显式清空选择，
   // 而不是让 edSelection 带着删除前的下标继续留在内存里（那会在下一次按键时
   // 悄悄指向一个毫不相干的音符）。
@@ -1929,12 +1958,12 @@ function edCopySelection() {
   edMirrorToSystemClipboard(fragment, edDoc.sections[refs.section]);
 }
 
-/** Ctrl+V：整小节片段整小节插入；零碎片段按音符流录到光标处（决议甲）。 */
-async function edPasteClipboard() {
+/** Ctrl+V：整小节片段整小节插入；零碎片段按音符流录到光标处（决议甲）。*where*：右键点中的那一格。 */
+async function edPasteClipboard(where = null) {
   if (!edDoc || !edHistory) return;
   if (!edClipboard) { toast(t('w.ed.clipboard_empty')); return; }
   if (!await edConfirmFirstEdit()) return;
-  const at = edCurrentMeasureRef();
+  const at = where || edCurrentMeasureRef();
   if (!at) { toast(t('w.ed.paste_no_target')); return; }
   const section = edDoc.sections[at.section];
   if (!section) return;
@@ -1950,9 +1979,9 @@ async function edPasteClipboard() {
   }
 
   // 零碎片段：落点是光标（录入模式）或选中音符（选择模式）所在的那一格。
-  const target = edInputMode
+  const target = where || (edInputMode
     ? (edCursor && noteRef(edCursor.section, edCursor.measure, edCursor.index))
-    : edFocusedRef();
+    : edFocusedRef());
   if (!target) { toast(t('w.ed.paste_no_target')); return; }
   const cmds = pasteNotesCommands(edDoc, target, edClipboard.notes);
   if (!cmds || !edHistory.doGroup(cmds)) return;
@@ -2010,10 +2039,11 @@ const ED_ACTIONS = {
   // 打字时的"退格"就该是"收回我刚敲的那个"。撤销正好是这个意思，而且因为一次录入是一个
   // 命令组，被吃掉的休止符会连同插入一起还原——手写一个"删掉前一个音符"反而做不到。
   'take-back': () => edUndoRedo(false).then(() => edMoveCursor(-1)),
-  'insert-measure': () => edInsertMeasure(),
-  'delete-measure': () => edDeleteMeasure(),
+  // at：右键菜单带来的位置，按键事件没有它
+  'insert-measure': (e) => edInsertMeasure(e.at),
+  'delete-measure': (e) => edDeleteMeasure(e.at),
   copy: () => edCopySelection(),
-  paste: () => edPasteClipboard(),
+  paste: (e) => edPasteClipboard(e.at),
   undo: () => edUndoRedo(false),
   redo: () => edUndoRedo(true),
   save: () => { edSave(); },
@@ -2023,6 +2053,110 @@ const ED_ACTIONS = {
   escape: () => edEscape(),
   help: (e) => { if (!e.repeat) edOpenKeys(); },
 };
+
+// ── 右键菜单（阶段 8.4）──────────────────────────────────────────────────────
+// 菜单项就是动作表里的动作，走的是与按键同一个函数；这里只管显示、定位与焦点。
+
+/** The model address of the drawn slot (a digit, a rest or a dash) *el* is part of, or null. */
+function edSlotRefAt(el) {
+  const g = el.closest('[data-block-start]');
+  const staff = el.closest('.graphical-staff');
+  if (!g || !staff) return null;
+  const section = [...$('ed-gr-container').children].indexOf(staff);
+  const start = parseFloat(g.getAttribute('data-block-start'));
+  const slot = edSlotsOf(section).find((s) => Math.abs(s.start - start) < 1e-6);
+  return slot ? noteRef(section, slot.ref.measure, slot.ref.index) : null;
+}
+
+const edCloseMenu = () => $('ed-menu').classList.add('hidden');
+
+/** Opens the menu with its corner at x, y (window coordinates); *at* is the place the measure actions and paste mean. */
+function edOpenMenu(kind, at, x, y) {
+  const menu = $('ed-menu');
+  menu.replaceChildren();
+  CONTEXT_MENU[kind].forEach((group, n) => {
+    if (n) {
+      const line = document.createElement('div');
+      line.className = 'menuline';
+      line.setAttribute('role', 'separator');
+      menu.append(line);
+    }
+    for (const { id, label } of group) {
+      const row = SHORTCUTS.find((s) => s.id === id);
+      const item = document.createElement('button');
+      item.type = 'button';
+      item.className = 'menuitem';
+      item.dataset.action = id;
+      item.tabIndex = -1;
+      item.setAttribute('role', 'menuitem');
+      const key = document.createElement('kbd');
+      key.textContent = row.show;
+      item.append(t(label || row.label), key);
+      item.disabled = id === 'paste' && !edClipboard;
+      item.addEventListener('click', () => { edCloseMenu(); ED_ACTIONS[id]({ at }); });
+      menu.append(item);
+    }
+  });
+  menu.classList.remove('hidden');
+  // 靠近右边、下边时往回收，整个菜单都要在窗口里
+  menu.style.left = `${Math.max(4, Math.min(x, window.innerWidth - menu.offsetWidth - 4))}px`;
+  menu.style.top = `${Math.max(4, Math.min(y, window.innerHeight - menu.offsetHeight - 4))}px`;
+  menu.focus();
+}
+
+document.addEventListener('contextmenu', (e) => {
+  if (!edEditorVisible() || !edDoc) return;
+  if (e.target.closest('#ed-menu')) { e.preventDefault(); return; }
+  // 菜单键、Shift+F10：音符拿不到焦点，事件落在 body 或刚点过的按钮上——开在选中的音符旁边
+  const byKeyboard = e.button !== 2 && !e.target.closest('input, textarea, select') && !document.querySelector('.scrim:not(.hidden)');
+  if (!byKeyboard && !e.target.closest('#ed-gr-container')) return;   // 文本框等处留着浏览器自己的菜单
+  e.preventDefault();
+  edCloseMenu();
+  edClosePopovers();
+  if (edDrawnIsBehind()) return;   // 上一次编辑还没画出来：此刻点中的未必还是看见的那个音
+  if (byKeyboard) {
+    const box = $('ed-gr-container').querySelector('.jp-sel-rect, .jp-caret');
+    const at = edInputMode ? edCursor : edFocusedRef();
+    if (!box || !at) return;
+    const b = box.getBoundingClientRect();
+    edOpenMenu(edInputMode ? 'measure' : 'note', { ...at }, b.left, b.bottom + 4);
+    return;
+  }
+  const hit = edNoteAt(e.target);
+  const slot = edSlotRefAt(e.target);
+  if (edInputMode) {
+    // 录入模式下没有「选中的音符」，动手的地方是光标——先把它移到点中的那一格
+    if (!slot) return;
+    edCursor = { ...slot };
+    edNormalizeCursor();
+    edRenderCursor();
+  } else if (hit) {
+    const range = edSelectionRange();
+    // 点在选区里：对整个选区操作；点在外面：先选中点到的音
+    if (!range || range.section !== hit.section || hit.index < range.from || hit.index > range.to) edSetSelection(hit.section, hit.index, false);
+  } else if (!slot) return;
+  const note = hit && edSectionNotes[hit.section][hit.index];
+  const at = slot || (note && note.ref && noteRef(hit.section, note.ref.measure, note.ref.index));
+  if (at) edOpenMenu(hit && !edInputMode ? 'note' : 'measure', at, e.clientX, e.clientY);
+});
+
+$('ed-menu').addEventListener('keydown', (e) => {
+  e.stopPropagation();   // 菜单开着时，按键不落到谱面上
+  e.preventDefault();
+  const items = [...$('ed-menu').querySelectorAll('.menuitem:not(:disabled)')];
+  const at = items.indexOf(document.activeElement);
+  if (e.key === 'ArrowDown') items[(at + 1) % items.length].focus();
+  else if (e.key === 'ArrowUp') items[at > 0 ? at - 1 : items.length - 1].focus();
+  else if (e.key === 'Home') items[0].focus();
+  else if (e.key === 'End') items[items.length - 1].focus();
+  else if ((e.key === 'Enter' || e.key === ' ') && at >= 0 && !e.repeat) items[at].click();
+  else if (e.key === 'Escape' || e.key === 'Tab') edCloseMenu();
+});
+// 点别处（含滚动条）、滚轮、窗口变化都关掉它
+document.addEventListener('pointerdown', (e) => { if (!e.target.closest('#ed-menu')) edCloseMenu(); }, true);
+$('ed-gr-container').addEventListener('wheel', edCloseMenu, { passive: true });   // 不听 scroll：选中音符时谱面会自己滚一下
+window.addEventListener('resize', edCloseMenu);
+window.addEventListener('blur', edCloseMenu);
 
 // ── 快捷键帮助（阶段 8.3）────────────────────────────────────────────────────
 
@@ -2204,6 +2338,7 @@ export function edApplyLoad(r) {
   edLossy = null;               // 新文件重新判定，确认也要重新问一次
   edLossyAcked = false;
   edClosePopovers();
+  edCloseMenu();
   edDoc = null;                 // 换文件：旧模型与它的撤销历史一并作废
   edHistory = null;
   edSyncHeaderForm();

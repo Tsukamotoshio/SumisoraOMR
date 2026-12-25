@@ -194,6 +194,15 @@ button { font-family: inherit; cursor: default; }
   box-shadow: 0 6px 20px rgba(0,0,0,.18); }
 .keypop .tiny { width: 56px; }
 .keypop .slash { color: var(--muted); }
+/* 谱面右键菜单（阶段 8.4） */
+.menu { position: fixed; z-index: 30; min-width: 220px; max-height: calc(100vh - 8px); overflow-y: auto; padding: 5px; outline: none;
+  background: var(--card); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 6px 20px rgba(0,0,0,.18); }
+.menuitem { display: flex; align-items: center; justify-content: space-between; gap: 24px; width: 100%; padding: 5px 10px;
+  border: 0; border-radius: 6px; background: none; color: var(--text); font: inherit; font-size: 13px; text-align: left; white-space: nowrap; }
+.menuitem kbd { font: 12px/1.4 Consolas, monospace; color: var(--muted); }
+.menuitem:hover:not(:disabled), .menuitem:focus { background: var(--accent-tint); outline: none; }
+.menuitem:disabled { color: var(--faint); }
+.menuline { height: 1px; margin: 4px 8px; background: var(--border); }
 /* 记号调色板（阶段 8.2）：谱面左边一栏，开着时谱面让出宽度、照新宽度重排。 */
 .grmain { display: flex; align-items: stretch; gap: 10px; flex: 0 1 auto; min-height: 0; }
 .grmain > .graphical-container { flex: 1; min-width: 0; }

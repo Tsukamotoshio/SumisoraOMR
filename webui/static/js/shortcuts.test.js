@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { SHORTCUTS, SHORTCUT_GROUPS, matchShortcut } from './shortcuts.js';
+import { CONTEXT_MENU, SHORTCUTS, SHORTCUT_GROUPS, matchShortcut } from './shortcuts.js';
 
 const press = (key, mods = {}) => ({ key, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, ...mods });
 
@@ -33,6 +33,19 @@ test('every row can be listed in the help', () => {
   for (const row of SHORTCUTS) {
     assert.ok(row.show && row.label, row.id);
     assert.ok(SHORTCUT_GROUPS.includes(row.group), row.id);
+  }
+});
+
+test('every menu item is an action that needs no key of its own', () => {
+  for (const [kind, groups] of Object.entries(CONTEXT_MENU)) {
+    const ids = groups.flat().map((i) => i.id);
+    assert.equal(new Set(ids).size, ids.length, kind);
+    for (const id of ids) {
+      const row = SHORTCUTS.find((s) => s.id === id);
+      assert.ok(row, id);
+      assert.ok(!['pitch', 'insert-note', 'input-accidental'].includes(id), `${id} reads the pressed key`);
+      if (kind === 'measure') assert.ok(!row.mode, `${id} does nothing while entering notes`);
+    }
   }
 });
 
