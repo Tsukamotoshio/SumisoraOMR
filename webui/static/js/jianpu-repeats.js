@@ -70,10 +70,53 @@ export function mayChangeAt(section, measure) {
   return open === 0 && !(section.repeats || []).some((w) => w.at === measure && w.token === 'A{');
 }
 
-/** *changes* with the tempo that takes over at *measure* set to *qpm*, or taken off (0). */
-export function withTempo(changes, measure, qpm) {
-  const rest = changes.filter((c) => c.at !== measure || changeKind(c) !== 'tempo');
-  return (qpm ? [...rest, { at: measure, token: `4=${qpm}` }] : rest).sort((a, b) => a.at - b.at);
+const ALL_KINDS = ['meter', 'key', 'tempo'];
+
+/** A section's *changes* in order, without those of *kinds* that change nothing or are replaced at the same measure. */
+function settled(doc, section, changes, kinds = ALL_KINDS) {
+  const inForce = { meter: String(section.time_sig).split(',')[0], key: doc.key_header, tempo: `4=${doc.tempo}` };
+  return changes.filter((c, i) => {
+    const kind = changeKind(c);
+    if (!kinds.includes(kind)) return true;
+    if (changes.slice(i + 1).some((d) => d.at === c.at && changeKind(d) === kind) || inForce[kind] === c.token) return false;
+    inForce[kind] = c.token;
+    return true;
+  });
+}
+
+/** The meter, key and tempo *measure* of a section is in, as they are written; a tempo not given is `4=0`. */
+export function inForceAt(doc, at) {
+  const { time_sig: meter, changes = [] } = doc.sections[at.section];
+  const out = { meter: String(meter).split(',')[0], key: doc.key_header, tempo: '4=0' };
+  if (doc.tempo) out.tempo = `4=${doc.tempo}`;
+  // 速度全曲共用，写在第一个声部
+  for (const c of [...changes, ...(doc.sections[0].changes || []).filter((d) => changeKind(d) === 'tempo')]) {
+    if (c.at <= at.measure) out[changeKind(c)] = c.token;
+  }
+  return out;
+}
+
+/**
+ * The commands that make *wanted* (tokens by kind, some or all of 'meter', 'key', 'tempo') hold from
+ * *measure* on, in every part. What was in force there anyway needs no change, so the one there goes;
+ * without *wanted*, all of them.
+ */
+export function changeCommands(doc, measure, wanted) {
+  const kinds = wanted ? Object.keys(wanted) : ALL_KINDS;
+  if (measure === 0) {
+    const [, pickup] = String(doc.sections[0].time_sig).split(',');
+    return kinds.map((kind) => (kind === 'meter' ? { type: 'set_time_sig', value: wanted.meter + (pickup ? `,${pickup}` : '') }
+      : kind === 'key' ? { type: 'set_doc_field', field: 'key_header', value: wanted.key }
+        : { type: 'set_doc_field', field: 'tempo', value: Number(wanted.tempo.slice(2)) }));
+  }
+  return doc.sections.flatMap((section, i) => {
+    const mine = kinds.filter((kind) => measure < section.measures.length && (kind !== 'tempo' || i === 0));
+    const { changes = [] } = section;
+    const kept = changes.filter((c) => c.at !== measure || !mine.includes(changeKind(c)));
+    const put = mine.filter((kind) => wanted && wanted[kind] !== '4=0').map((kind) => ({ at: measure, token: wanted[kind] }));
+    const value = settled(doc, section, [...kept, ...put].sort((a, b) => a.at - b.at), mine);
+    return JSON.stringify(value) === JSON.stringify(changes) ? [] : [{ type: 'set_changes', at: { section: i }, value }];
+  });
 }
 
 /**
@@ -81,16 +124,10 @@ export function withTempo(changes, measure, qpm) {
  * measure is out, those left without a measure of their own, or changing nothing, go too.
  */
 function shiftedChanges(doc, { section, measure }, delta) {
-  const { changes = [], time_sig: meter, measures } = doc.sections[section];
+  const { changes = [], measures } = doc.sections[section];
   if (delta > 0) return changes.map((c) => ({ ...c, at: c.at >= measure ? c.at + 1 : c.at }));
   const moved = changes.map((c) => ({ ...c, at: c.at > measure ? c.at - 1 : c.at }));
-  const inForce = { meter: String(meter).split(',')[0], key: doc.key_header, tempo: `4=${doc.tempo}` };
-  return moved.filter((c, i) => {
-    const later = moved.slice(i + 1).some((d) => d.at === c.at && changeKind(d) === changeKind(c));
-    if (later || c.at >= measures.length - 1 || inForce[changeKind(c)] === c.token) return false;
-    inForce[changeKind(c)] = c.token;
-    return true;
-  });
+  return settled(doc, doc.sections[section], moved.filter((c) => c.at < measures.length - 1));
 }
 
 /**

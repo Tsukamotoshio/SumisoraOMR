@@ -21,7 +21,7 @@ test('no two rows answer to the same key in the same mode', () => {
   }
 });
 
-const MENU_ONLY = ['tempo'];      // no key: in the context menu alone
+const MENU_ONLY = ['change'];      // no key: in the context menu alone
 
 test('the editor has an action for every row, and no action without a row', () => {
   const src = readFileSync(new URL('./editor-keys.js', import.meta.url), 'utf8').replace(/\r\n/g, '\n');

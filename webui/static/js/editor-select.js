@@ -161,8 +161,8 @@ export function edNoteAt(el) {
 }
 
 $('ed-gr-container').addEventListener('click', (e) => {
-  // 点表头、调号、拍号是去改它们（editor-header.js 的监听器开浮层），不是点空白处——选区留着。
-  if (e.target.closest('[data-header], [data-signature]')) return;
+  // 点表头、调号、拍号、速度是去改它们（editor-header.js 的监听器开浮层），不是点空白处——选区留着。
+  if (e.target.closest('[data-header], [data-signature], [data-tempo]')) return;
   const hit = edNoteAt(e.target);
   if (!hit) {   // 点空白处 = 取消选择；没对上音符的歌词除外
     if (!e.target.closest('text[data-lyric-at]')) edClearSelection();

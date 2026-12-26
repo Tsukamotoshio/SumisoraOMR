@@ -18,7 +18,7 @@ import {
   edSlotsOf, edRenderCursor, edNormalizeCursor, edMoveCursor, edMoveCursorByMeasure, edSetInputMode, edInsertAtCursor, edSetInputAttrs,
   edInputOctave, edInputStep, edInputDot,
 } from './editor-input.js';
-import { edKeyPopOpen, edTimePopOpen, edClosePopovers, edOpenTempoPop } from './editor-header.js';
+import { edChangeAt, edKeyPopOpen, edTimePopOpen, edClosePopovers, edOpenChangePop } from './editor-header.js';
 import { edFocusPalette } from './editor-palette.js';
 
 /** 左右方向键移动选择，不改内容；到头了就不动。 */
@@ -63,7 +63,7 @@ function edSelectAll() {
 
 /** Esc：先关浮层，再退出录入模式；清选区由后面那个 Esc 监听器做。 */
 function edEscape() {
-  if (edKeyPopOpen || edTimePopOpen) edClosePopovers();
+  if (edKeyPopOpen || edTimePopOpen || edChangeAt) edClosePopovers();
   else if (ed.inputMode) edSetInputMode(false);
   else return false;
   return true;
@@ -103,7 +103,7 @@ const ED_ACTIONS = {
   // at：右键菜单带来的位置，按键事件没有它
   'insert-measure': (e) => edInsertMeasure(e.at),
   'delete-measure': (e) => edDeleteMeasure(e.at),
-  tempo: (e) => edOpenTempoPop(e.at.measure, e.box),
+  change: (e) => edOpenChangePop(e.at, e.box),
   'select-all': () => edSelectAll(),
   'measure-prev': (e) => edMoveByMeasure(-1, e.shiftKey),
   'measure-next': (e) => edMoveByMeasure(1, e.shiftKey),
@@ -306,7 +306,7 @@ document.addEventListener('keydown', (e) => {
   // 一个键都不能截。
   const target = e.target;
   const inControl = target && typeof target.closest === 'function';
-  if (inControl && target.closest('input, textarea, select, [contenteditable="true"]')) return;
+  if (inControl && target.closest('input, textarea, select, [contenteditable="true"], #ed-changepop')) return;
   // 按钮和链接则只让开 Enter / Space 这两个键——浏览器就是靠它们把键盘操作
   // 转成 click 的，一旦这里 preventDefault 掉，按钮看上去就是"按不动"，而且
   // 完全没有反馈（阶段5.5a 把 Enter 绑成"插入小节"时，播放按钮正是这样被按

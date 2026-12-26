@@ -241,7 +241,11 @@ button { font-family: inherit; cursor: default; }
 .playpop label { display: flex; align-items: center; justify-content: space-between; height: 34px; }
 .playpop select { width: 84px; height: 28px; padding: 2px 8px; font-size: 12.5px; }
 .hdrpop { flex-direction: column; align-items: stretch; gap: 10px; width: min(280px, calc(100% - 8px)); padding: 12px; }
+.hdrpop:focus { outline: none; }
 .hdrpop .field.narrow { width: 96px; }
+.hdrpop .row { display: flex; align-items: center; gap: 8px; }
+.hdrpop .row .textinput { width: 60px; }
+.hdrpop .row > :is(.primary, .ghost) { padding: 7px 10px; font-size: 13px; box-shadow: none; }
 .pvbtn.wide { width: 52px; font-size: 11px; font-variant-numeric: tabular-nums; }
 .grtransport .num { color: var(--muted); font-size: 12px; }
 .preview .placeholder { color: var(--faint); font-size: 13px; display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center; }

@@ -462,10 +462,35 @@
                 <input type="number" id="ed-hdr-tempo" class="textinput" min="1" max="999" step="1">
               </div>
             </div>
-            <div class="keypop hidden" id="ed-tempopop">
-              <span class="lbl" id="ed-tempopop-label"></span>
-              <input type="number" id="ed-tempopop-qpm" class="textinput" min="1" max="999" step="1">
-            </div>
+            <form class="keypop hdrpop hidden" id="ed-changepop" tabindex="-1" novalidate>
+              <span class="lbl" id="ed-changepop-from"></span>
+              <div class="field">
+                <span class="lbl" data-i18n="w.ns.field_timesig">拍号</span>
+                <div class="row">
+                  <input type="number" id="ed-changepop-num" class="textinput tiny" min="1" max="32" step="1" required>
+                  <span class="slash">/</span>
+                  <div class="selectwrap"><select id="ed-changepop-den"></select></div>
+                </div>
+              </div>
+              <div class="field">
+                <span class="lbl" data-i18n="w.ed.change_key">调号</span>
+                <div class="row">
+                  <div class="selectwrap"><select id="ed-changepop-mode">
+                    <option value="1" data-i18n="w.ns.key_major">大调（1=X）</option>
+                    <option value="6" data-i18n="w.ns.key_minor">小调（6=X）</option>
+                  </select></div>
+                  <div class="selectwrap"><select id="ed-changepop-tonic"></select></div>
+                </div>
+              </div>
+              <div class="field narrow">
+                <span class="lbl" data-i18n="w.ed.hdr_tempo">速度</span>
+                <input type="number" id="ed-changepop-qpm" class="textinput" min="1" max="999" step="1">
+              </div>
+              <div class="row">
+                <button type="submit" class="primary" data-i18n="w.ed.change_ok">确定</button>
+                <button type="button" class="ghost" id="ed-changepop-remove" data-i18n="w.ed.change_remove">去掉这里的变化</button>
+              </div>
+            </form>
             <div class="playpop" id="ed-playpop" popover>
               <label><span data-i18n="w.ed.play_rate">速度</span>
                 <select id="ed-play-rate" class="textinput">

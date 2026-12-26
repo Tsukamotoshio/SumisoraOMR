@@ -6,11 +6,11 @@ import { barNumber } from './jianpu-status.js';
 import {
   KEY_TONICS, TIME_SIG_DENOMINATORS, formatKeyHeader, formatTimeSig, parseKeyHeader, parseTimeSig,
 } from './jianpu-edit.js';
-import { changeKind, mayChangeAt, withTempo } from './jianpu-repeats.js';
+import { changeCommands, inForceAt, mayChangeAt } from './jianpu-repeats.js';
 import { ed } from './editor-state.js';
 import { edSyncZoomUI } from './editor-score.js';
-import { edBars, edSay, edSyncFollowers } from './editor-status.js';
-import { edFocusedRef, edPushModel, edConfirmFirstEdit } from './editor-edit.js';
+import { edBars, edSyncFollowers } from './editor-status.js';
+import { edDrawnIsBehind, edFocusedRef, edPushModel, edConfirmFirstEdit } from './editor-edit.js';
 import { edSlotsOf } from './editor-input.js';
 import { edPaletteOpen } from './editor-palette.js';
 
@@ -131,8 +131,7 @@ $('ed-hdrpop').addEventListener('keydown', (e) => {
 
 export let edKeyPopOpen = false;
 
-function edPopulateTonics() {
-  const sel = $('ed-keypop-tonic');
+function edPopulateTonics(sel) {
   if (sel.options.length) return;
   for (const k of KEY_TONICS) {
     const opt = document.createElement('option');
@@ -143,6 +142,12 @@ function edPopulateTonics() {
   }
 }
 
+/** Selects *value*, adding it when a hand-written file has one the list has not: the first would show in its place. */
+function edSelect(sel, value) {
+  if (![...sel.options].some((o) => o.value === value)) sel.add(new Option(value, value));
+  sel.value = value;
+}
+
 function edCloseKeyPop() {
   edKeyPopOpen = false;
   $('ed-keypop').classList.add('hidden');
@@ -151,19 +156,10 @@ function edCloseKeyPop() {
 /** 把浮层摆到被点中的调号字样下方，位置相对 #ed-gr-stage。 */
 function edOpenKeyPop(target) {
   if (!ed.doc) return;
-  edPopulateTonics();
+  edPopulateTonics($('ed-keypop-tonic'));
   const { degree, tonic } = parseKeyHeader(ed.doc.key_header);
   $('ed-keypop-mode').value = degree === '6' ? 'minor' : 'major';
-  // 表头里的主音若不在下拉表内（手写文件可能有），先补一项，免得 select 悄悄
-  // 落到第一项上、让用户以为调号本来就是那个。
-  const sel = $('ed-keypop-tonic');
-  if (!KEY_TONICS.includes(tonic)) {
-    const opt = document.createElement('option');
-    opt.value = tonic;
-    opt.textContent = tonic;
-    sel.appendChild(opt);
-  }
-  sel.value = tonic;
+  edSelect($('ed-keypop-tonic'), tonic);
 
   edPositionPopover($('ed-keypop'), target);
   edKeyPopOpen = true;
@@ -178,7 +174,10 @@ function edPositionPopover(pop, target) {
   // 按钮在工具条右端（力度、表头）时，左对齐会让浮层伸出谱面卡片——收回到右边界以内。
   const maxLeft = stageEl.clientWidth - pop.offsetWidth - 4;
   pop.style.left = `${Math.max(4, Math.min(box.left - stage.left, maxLeft))}px`;
-  pop.style.top = `${box.bottom - stage.top + 6}px`;
+  // 下面放不下就放到上面：谱面最后几行也要够得着「确定」
+  const below = box.bottom - stage.top + 6;
+  const fits = below + pop.offsetHeight <= stageEl.clientHeight;
+  pop.style.top = `${fits ? below : Math.max(4, box.top - stage.top - pop.offsetHeight - 6)}px`;
 }
 
 async function edCommitKey() {
@@ -203,8 +202,7 @@ $('ed-keypop-tonic').addEventListener('change', edCommitKey);
 
 export let edTimePopOpen = false;
 
-function edPopulateDenominators() {
-  const sel = $('ed-timepop-den');
+function edPopulateDenominators(sel) {
   if (sel.options.length) return;
   for (const d of TIME_SIG_DENOMINATORS) {
     const opt = document.createElement('option');
@@ -219,56 +217,77 @@ function edCloseTimePop() {
   $('ed-timepop').classList.add('hidden');
 }
 
-// ── 曲中换速 ─────────────────────────────────────────────────────────────────
-// 点谱面上印出的速度，或在右键菜单里选「从这一小节起换速」。清空就是去掉。
+// ── 从某一小节起换拍号、调号、速度 ────────────────────────────────────────────
+// 点谱面上中途印出的记号，或用右键菜单打开。三样一次改完，是一条撤销；与前面相同的就不算变化。
 
-let edTempoAt = null;      // 浮层开着时：改的是哪一小节起的速度
+export let edChangeAt = null;      // 浮层开着时：从哪里起，{ section, measure }
 
-function edCloseTempoPop() {
-  edTempoAt = null;
-  $('ed-tempopop').classList.add('hidden');
+export function edCloseChangePop() {
+  edChangeAt = null;
+  $('ed-changepop').classList.add('hidden');
 }
 
-/** Opens the tempo that takes over at *measure*, for the whole score, below *target*. */
-export function edOpenTempoPop(measure, target) {
+/** Opens the meter, key and tempo that hold from *at* on, below *target*, with the caret in the *focus* field. */
+export function edOpenChangePop(at, target, focus = 'ed-changepop-num') {
   if (!ed.doc) return;
   edClosePopovers();
-  if (measure === 0) { edOpenHdrPop(target, 'ed-hdr-tempo'); return; }
-  const [first] = ed.doc.sections;
-  if (measure >= first.measures.length || !mayChangeAt(first, measure)) { toast(t('w.ed.no_change_here')); return; }
-  const now = (first.changes || []).find((c) => c.at === measure && changeKind(c) === 'tempo');
-  $('ed-tempopop-label').textContent = t('w.ed.tempo_from', { n: barNumber(measure, edBars(0)) });
-  const input = $('ed-tempopop-qpm');
-  input.value = now ? now.token.slice(2) : '';
-  edPositionPopover($('ed-tempopop'), target);
-  edTempoAt = measure;
-  input.focus();
-  input.select();
+  if (at.measure && ed.doc.sections.some((s) => at.measure < s.measures.length && !mayChangeAt(s, at.measure))) {
+    toast(t('w.ed.no_change_here'));
+    return;
+  }
+  const now = inForceAt(ed.doc, at);
+  $('ed-changepop-from').textContent = t('w.ed.change_from', { n: barNumber(at.measure, edBars(at.section)) });
+  edPopulateDenominators($('ed-changepop-den'));
+  const { num, den } = parseTimeSig(now.meter);
+  $('ed-changepop-num').value = String(num);
+  edSelect($('ed-changepop-den'), String(den));
+  edPopulateTonics($('ed-changepop-tonic'));
+  const { degree, tonic } = parseKeyHeader(now.key);
+  $('ed-changepop-mode').value = degree;
+  edSelect($('ed-changepop-tonic'), tonic);
+  $('ed-changepop-qpm').value = now.tempo === '4=0' ? '' : now.tempo.slice(2);
+  $('ed-changepop-qpm').disabled = at.measure >= ed.doc.sections[0].measures.length;
+  $('ed-changepop-remove').classList.toggle('hidden', !at.measure
+    || !ed.doc.sections.some((s) => (s.changes || []).some((c) => c.at === at.measure)));
+  edPositionPopover($('ed-changepop'), target);
+  edChangeAt = { section: at.section, measure: at.measure };
+  $(focus).focus();
+  if ($(focus).select) $(focus).select();
 }
 
-async function edCommitTempo() {
-  const measure = edTempoAt;
-  const { value, validity } = $('ed-tempopop-qpm');
-  if (measure === null || !ed.history) return;
-  edCloseTempoPop();
-  if (!validity.valid || !await edConfirmFirstEdit()) return;
-  const changes = withTempo(ed.doc.sections[0].changes || [], measure, Number(value));
-  if (!ed.history.do({ type: 'set_changes', at: { section: 0 }, value: changes })) return;
+/** Makes *wanted* (see changeCommands) hold from where the popover was opened, and closes that. */
+async function edCommitChange(wanted) {
+  const { measure } = edChangeAt;
+  edCloseChangePop();
+  if ((wanted && !Object.keys(wanted).length) || !await edConfirmFirstEdit()) return;
+  if (!ed.history.doGroup(changeCommands(ed.doc, measure, wanted))) return;
   await edPushModel(edFocusedRef(), ed.selection ? ed.selection.focus : 0);
 }
 
-$('ed-tempopop-qpm').addEventListener('change', edCommitTempo);
-$('ed-tempopop').addEventListener('keydown', (e) => {
-  if (e.key !== 'Enter' && e.key !== 'Escape') return;
+$('ed-changepop').addEventListener('submit', (e) => {
+  e.preventDefault();
+  if (!edChangeAt || !e.target.reportValidity()) return;
+  const now = inForceAt(ed.doc, edChangeAt);
+  const wanted = {
+    meter: `${Number($('ed-changepop-num').value)}/${$('ed-changepop-den').value}`,
+    key: `${$('ed-changepop-mode').value}=${$('ed-changepop-tonic').value}`,
+    tempo: `4=${Number($('ed-changepop-qpm').value)}`,
+  };
+  // 没动过的不写：各声部的调号可以本来就不同
+  edCommitChange(Object.fromEntries(Object.entries(wanted).filter(([kind, token]) => token !== now[kind])));
+});
+$('ed-changepop-remove').addEventListener('click', () => edCommitChange(null));
+$('ed-changepop').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && e.target === e.currentTarget) e.target.requestSubmit();   // 点过浮层空白处，焦点在浮层自己身上
+  if (e.key !== 'Escape') return;
   e.preventDefault();
   e.stopPropagation();
-  if (e.key === 'Escape') edTempoAt = null;      // 失焦会触发 change：先让它不作数
   document.activeElement.blur();
-  edCloseTempoPop();
+  edCloseChangePop();
 });
 
 export function edClosePopovers() {
-  edCloseTempoPop();
+  edCloseChangePop();
   edCloseKeyPop();
   edCloseTimePop();
   edCloseHdrPop();
@@ -276,7 +295,7 @@ export function edClosePopovers() {
 
 function edOpenTimePop(target) {
   if (!ed.doc || !ed.doc.sections || !ed.doc.sections.length) return;
-  edPopulateDenominators();
+  edPopulateDenominators($('ed-timepop-den'));
   const { num, den } = parseTimeSig(ed.doc.sections[0].time_sig);
   $('ed-timepop-num').value = String(num);
   $('ed-timepop-den').value = String(TIME_SIG_DENOMINATORS.includes(den) ? den : 4);
@@ -313,18 +332,26 @@ $('ed-gr-container').addEventListener('click', (e) => {
     if (!wasOpen) edOpenHdrPop(header, header.getAttribute('data-header') === 'composer' ? 'ed-hdr-composer' : 'ed-hdr-title');
     return;
   }
-  const tempo = e.target.closest ? e.target.closest('[data-tempo]') : null;
-  if (tempo) {
+  const change = e.target.closest ? e.target.closest('[data-change]') : null;
+  if (change) {
     e.stopPropagation();
-    const start = Number(tempo.getAttribute('data-tempo'));
-    const slot = edSlotsOf(0).find((s) => Math.abs(s.start - start) < 1e-6);
-    if (slot) edOpenTempoPop(slot.ref.measure, tempo);
+    if (edDrawnIsBehind()) return;
+    const section = [...$('ed-gr-container').children].indexOf(change.closest('.graphical-staff'));
+    const start = Number(change.getAttribute('data-change'));
+    const slot = edSlotsOf(section).find((s) => Math.abs(s.start - start) < 1e-6);
+    const field = { key: 'ed-changepop-tonic', time: 'ed-changepop-num' }[change.dataset.signature] || 'ed-changepop-qpm';
+    if (slot) edOpenChangePop({ section, measure: slot.ref.measure }, change, field);
+    return;
+  }
+  if (e.target.closest && e.target.closest('[data-tempo]')) {
+    e.stopPropagation();
+    edClosePopovers();
+    edOpenHdrPop(e.target.closest('[data-tempo]'), 'ed-hdr-tempo');
     return;
   }
   const hit = e.target.closest ? e.target.closest('[data-signature]') : null;
   if (!hit) return;
   e.stopPropagation();   // 别让它冒泡成"点空白处取消选择"
-  if (!hit.closest('[data-first-signatures]')) { edSay(t('w.ed.change_in_text')); return; }
   const kind = hit.getAttribute('data-signature');
   const wasOpen = kind === 'key' ? edKeyPopOpen : edTimePopOpen;
   edClosePopovers();
@@ -334,8 +361,8 @@ $('ed-gr-container').addEventListener('click', (e) => {
 });
 
 document.addEventListener('click', (e) => {
-  if (!edKeyPopOpen && !edTimePopOpen && !edHdrPopOpen && edTempoAt === null) return;
+  if (!edKeyPopOpen && !edTimePopOpen && !edHdrPopOpen && !edChangeAt) return;
   // 表头浮层的开关按钮自己会 toggle，别让这里抢在前头把它关掉又打开。
-  if (e.target.closest && e.target.closest('#ed-keypop, #ed-timepop, #ed-hdrpop, #ed-tempopop, #ed-gr-hdr, #ed-menu')) return;
+  if (e.target.closest && e.target.closest('#ed-keypop, #ed-timepop, #ed-hdrpop, #ed-changepop, #ed-gr-hdr, #ed-menu')) return;
   edClosePopovers();
 });

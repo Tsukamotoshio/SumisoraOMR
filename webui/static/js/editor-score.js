@@ -16,7 +16,7 @@ import { edSyncTransport } from './editor-playback.js';
 import { edBars, edSay } from './editor-status.js';
 import { SVGNS, edSelectionMark, edRenderSelection, edEndLasso } from './editor-select.js';
 import { edSlotsOf, edRenderCursor, edNormalizeCursor } from './editor-input.js';
-import { edSyncHeaderForm } from './editor-header.js';
+import { edCloseChangePop, edSyncHeaderForm } from './editor-header.js';
 import { edCloseMenu } from './editor-keys.js';
 
 // ── 图形化渲染（阶段3.2 只读渲染 + 阶段3.5 多声部 + 阶段3.6 实时更新）────────
@@ -61,7 +61,8 @@ export let edRenders = null;   // 最近一次画上去的投影（缩放拿它�
  * 才不会出现"从文本来的画法"和"从模型来的画法"两套逐渐走样的实现。
  */
 export async function edDrawRenders(renders, { reload = true } = {}) {
-  edCloseMenu();   // 菜单记着的是旧画面上的位置
+  edCloseMenu();   // 菜单和换拍号的浮层记着的是旧画面上的位置
+  edCloseChangePop();
   edEndLasso();
   const jr = await edLoadJianpuRenderLib();
   edRenders = renders;
