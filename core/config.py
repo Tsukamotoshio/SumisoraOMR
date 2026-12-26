@@ -2,6 +2,7 @@
 import logging
 from dataclasses import dataclass, field
 from enum import Enum
+from fractions import Fraction
 from typing import Optional
 
 # Jianpu note name map (Western pitch → numbered notation digit)
@@ -57,7 +58,7 @@ AUDIVERIS_SOURCE_DIR_NAMES = ('audiveris', f'audiveris-{AUDIVERIS_PINNED_VERSION
 HOMR_SOURCE_DIR_NAME = 'homr'
 CONVERSION_HISTORY_FILE = 'conversion_history.json'
 CONVERSION_PIPELINE_VERSION = 7
-APP_VERSION = '0.5.3'
+APP_VERSION = '0.6.0'
 AUDIVERIS_MSI_NAMES = [
     f'Audiveris-{AUDIVERIS_PINNED_VERSION}-windows-x86_64.msi',
     'Audiveris.msi',
@@ -120,6 +121,14 @@ class ConversionSummary:
     failed_files: list[str] = field(default_factory=list)
 
 
+def tuplet_fit(number: int) -> int:
+    """How many notes' time a tuplet of *number* notes takes, by jianpu-ly's rule for ``N[``: 3 -> 2, 5 to 7 -> 4."""
+    power = 2
+    while power < number:
+        power *= 2
+    return number * 3 // 2 if power == number else power // 2
+
+
 @dataclass
 class JianpuNote:
     """A single jianpu note or rest: pitch, accidental, octave dots, duration, MIDI pitch."""
@@ -136,3 +145,108 @@ class JianpuNote:
     # text stream) means inserting/deleting notes never desyncs the lyrics — see
     # docs/修复计划2与简谱编辑器规划.md's B10.4 for the rationale.
     lyrics: dict[int, tuple[str, bool]] = field(default_factory=dict)
+    # A LilyPond absolute dynamic mark attached to this note, without its
+    # backslash ('p', 'mf', 'sfz', ...), or '' for none. Anchored to the note
+    # for the same reason lyrics are: jianpu-ly applies ``\p`` to the
+    # preceding note, so inserting or deleting notes must not move it. The
+    # allowed values are ``primitives.DYNAMIC_MARKS``.
+    dynamic: str = ''
+    # Hairpins, as jianpu-ly writes them: post-events on the note written just
+    # before, so they anchor to notes like a dynamic does. ``hairpin_start`` is
+    # '<' (crescendo) or '>' (decrescendo) when one begins on this note;
+    # ``hairpin_end`` is True for a ``\!`` on this note. Pairing a start with its
+    # end is left to whoever draws them: storing the two halves where they were
+    # written is what keeps an unfinished one (normal while typing) representable.
+    hairpin_start: str = ''
+    hairpin_end: bool = False
+    # Tuplets (stage 7.1): every note of one carries its number (3 for a
+    # triplet), the last one ``tuplet_end``. ``duration`` stays as written --
+    # an eighth of a triplet is 0.5 -- and ``quarters`` is how long it sounds.
+    tuplet: int = 0
+    tuplet_end: bool = False
+    # Marks printed over the note, in the order of ``primitives.ARTICULATIONS``, each at most once (stage 7.3).
+    articulations: list[str] = field(default_factory=list)
+    # Slurs (stage 7.2): one begins or ends on this note. Always paired within a
+    # section, never nested; a note may end one and begin the next.
+    slur_start: bool = False
+    slur_end: bool = False
+
+    @property
+    def quarters(self) -> Fraction:
+        """How long the note sounds. Exact, so that three thirds make a beat however many are added up."""
+        length = Fraction(self.duration)
+        return length * tuplet_fit(self.tuplet) / self.tuplet if self.tuplet else length
+
+
+def change_kind(token: str) -> str:
+    """What an entry of ``JianpuSection.changes`` changes: 'meter', 'key' or 'tempo'."""
+    return 'tempo' if token.startswith('4=') else 'key' if '=' in token else 'meter'
+
+
+@dataclass
+class JianpuSection:
+    """One part of a jianpu-ly document: what stands between two ``NextPart``.
+
+    ``time_sig`` is the meter it opens with; the key it opens with is the
+    document's. ``changes`` has those that come later.
+    """
+    time_sig: str
+    measures: list[list[JianpuNote]] = field(default_factory=list)
+    # Body-level repeat structure: the ``R{`` / ``R3{`` / ``A{`` / ``}`` words
+    # and the alternative separators, as ``{'at': <measure index>, 'token':
+    # <word>}`` in reading order. ``at`` is the measure the word comes *before*
+    # (``len(measures)`` for one trailing the last measure), so the notes stay
+    # plain measures and nothing about addressing a note changes.
+    #
+    # Separate from ``JianpuDoc.repeat_barlines``, which is the OMR bypass: a
+    # barline *glyph* injected into the .ly afterwards. These are the real
+    # thing -- jianpu-ly turns them into ``\repeat volta`` and
+    # ``\alternative``, which repeat in the MIDI and can carry 1./2. brackets.
+    # Both stay (6.2c): most repeats OMR recognises print no opening ``|:``,
+    # which the body syntax cannot leave out.
+    repeats: list[dict] = field(default_factory=list)
+    # The meters, keys and tempos that take over on the way (stage 7.4), pinned to
+    # measures like ``repeats``: ``{'at': 8, 'token': '3/4'}``, ``'1=D'``, ``'4=80'``.
+    # A tempo holds for all parts, and only the first part has them.
+    changes: list[dict] = field(default_factory=list)
+
+    def _in_force(self, first: str, kind: str) -> list[str]:
+        taking_over = {c['at']: c['token'] for c in self.changes if change_kind(c['token']) == kind}
+        out: list[str] = []
+        for index in range(len(self.measures)):
+            first = taking_over.get(index, first)
+            out.append(first)
+        return out
+
+    def meters(self) -> list[str]:
+        """The time signature each measure is in."""
+        return self._in_force(self.time_sig, 'meter')
+
+    def keys(self, key_header: str) -> list[str]:
+        """The key each measure is in, *key_header* being the document's."""
+        return self._in_force(key_header, 'key')
+
+
+@dataclass
+class JianpuDoc:
+    """Editor-model form of a jianpu-ly document (修复计划2 B3, 方案 C).
+
+    The 唯一事实源 (single source of truth) for the graphical editor: parsed
+    from jianpu-ly text (``core.notation.jianpu.parser.parse_jianpu_ly_text``)
+    and serialized back to it (``core.notation.jianpu.build_jianpu_ly_text_from_doc``).
+    ``midi`` on each note is populated by the parser (阶段3.1, via
+    ``primitives.jianpu_note_to_midi``) for real notes; dash-continuation
+    notes and rests keep ``None`` — a dash's pitch depends on the note it
+    continues, resolved later by whatever merges dashes into one sustained
+    note (not the parser's job).
+    """
+    title: str
+    composer: str = ''
+    key_header: str = '1=C'
+    tempo: int = 0
+    sections: list[JianpuSection] = field(default_factory=list)
+    voice_groups: list[list[int]] = field(default_factory=list)
+    # The header's repeat marks, by measure of the first part (see score_repeats()):
+    # not in the text, so the parser leaves them empty and webui/editor.py fills them in.
+    repeat_barlines: dict[int, dict[str, bool]] = field(default_factory=dict)
+    volta_brackets: list[dict] = field(default_factory=list)

@@ -141,6 +141,113 @@ button { font-family: inherit; cursor: default; }
   border-radius: 0 0 14px 14px; min-height: 320px; overflow: auto;
 }
 .a4frame img { display: block; width: 100%; height: 100%; object-fit: contain; border-radius: 8px; }
+/* 阶段 V4a：谱面用 PDF 的字体——LilyPond 自带的 Nimbus Sans Bold（数字）与 C059（调号、小节号、歌词、力度）。
+   数字那款只有粗体，声明成 400：fork 画数字不带粗细。许可见 fonts/LICENSE-urw-base35-fonts.txt。 */
+@font-face { font-family: 'Jianpu Digits'; src: url('fonts/NimbusSans-Bold.otf') format('opentype'); font-weight: 400; }
+@font-face { font-family: 'Jianpu Text'; src: url('fonts/C059-Roman.otf') format('opentype'); font-weight: 400; }
+@font-face { font-family: 'Jianpu Text'; src: url('fonts/C059-Bold.otf') format('opentype'); font-weight: 700; }
+@font-face { font-family: 'Jianpu Text'; src: url('fonts/C059-BdIta.otf') format('opentype'); font-weight: 700; font-style: italic; }
+@font-face { font-family: 'Jianpu Time'; src: url('fonts/emmentaler-20.otf') format('opentype'); font-weight: 400; }
+.graphical-container { max-width: 100%; overflow: auto; background: var(--card); border-radius: 8px; padding: 12px; }
+.graphical-container svg { display: block; }
+.ed-lasso { position: fixed; z-index: 4; pointer-events: none; border: 1px solid var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); }   /* 拖拽框选（8.6） */
+/* 阶段 V3b：保存时在这里按 PDF 的行宽排一遍，取每行从哪一小节开始 */
+.graphical-offscreen { position: fixed; left: -99999px; top: 0; width: 1600px; visibility: hidden; pointer-events: none; }
+.graphical-staff + .graphical-staff { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--border); }
+/* 阶段 V2h：一个系统里的各声部共用一套坐标，谱表叠放在同一格里。只有画出来的东西接点击
+   （选区、光标、跳转闪烁这几块垫底的矩形除外），点空白处落到下面的声部或容器上。
+   行高取 max-content：auto 行会被拉成容器的高度，每个声部都被裁到视口里，整页就滚不动了。 */
+#ed-gr-container.ed-system { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: max-content; align-items: start; }
+#ed-gr-container.ed-system > .graphical-staff { grid-area: 1 / 1; margin: 0; padding: 0; border: 0; pointer-events: none; }
+#ed-gr-container.ed-system > .graphical-staff > div > svg *:not(.jp-sel-rect, .jp-caret, .jp-jump-flash) { pointer-events: auto; }
+/* 阶段5.2 选中态：垫在音符底下的色块。用既有的 accent-tint-2 令牌，深浅主题
+   各自已经调好；不新造颜色，也就不会有哪个主题下漏配的问题。fill 走 CSS 而不
+   是写死属性，是为了让它跟着主题切换走。 */
+.jp-sel-rect { fill: var(--accent-tint-2); pointer-events: none; }
+/* 录入光标（阶段5.4）。它落在音符**之间**，不是落在音符上——选中框标的是
+   "这个音符"，插入光标标的是"下一个音符会进到这里"，两者语义不同，视觉上
+   也要能同时出现，所以走的是各自独立的图元。1s 闪烁是文本光标的通用约定，
+   在一屏静止的谱面上足以让人一眼找到它。 */
+.jp-caret { fill: var(--accent); pointer-events: none; animation: jp-caret-blink 1s step-end infinite; }
+@keyframes jp-caret-blink { 50% { opacity: .15; } }
+@media (prefers-reduced-motion: reduce) { .jp-caret { animation: none; } }
+/* 跳转后的一闪：目标小节本来就在画面里时，不给反馈就分不清到底跳没跳 */
+.jp-jump-flash { fill: var(--accent); pointer-events: none;
+  animation: jp-jump-fade 1.1s ease-out forwards; }
+@keyframes jp-jump-fade { from { opacity: .30; } to { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .jp-jump-flash { animation: none; opacity: .18; } }
+.grtransport .inputmode { color: var(--accent); font-size: 12px; font-weight: 600;
+  border: 1px solid var(--accent); border-radius: 999px; padding: 1px 8px; }
+/* 图形页自己按列排。父级 `.preview .stage` 是 `display:grid; place-items:center`，
+   内容总高一旦超过它的 min-height，行会被压缩，子元素就**互相重叠**——加上表头
+   表单后实测表头占 134–197、谱面占 169–350，相交 28px（播放条与谱面同样相交）。
+   `.hidden` 带 !important，所以这条 id 规则不会妨碍隐藏。 */
+#ed-gr-stage { display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start; position: relative; }
+#ed-gr-stage { padding: 14px 16px; }   /* 8.0c：谱面是主画布，四周的留白让给它 */
+/* 阶段 V2d：谱面按面板宽度换行，宽度一变就重排。纵向滚的是谱面容器自己；它的滚动条
+   出现与消失会让宽度跟着变 15px 左右——不预留位置的话，量宽度时还没有滚动条、画完多出
+   一条，谱面就宽出 15px 要横着滚；重排又改变高度、滚动条再出没，来回打转。 */
+#ed-gr-container { scrollbar-gutter: stable; }
+/* 调号就地编辑的浮层（阶段5.6b-2）。定位到被点中的那个调号字样旁边，
+   所以父级 #ed-gr-stage 需要 position: relative 作定位参照。 */
+.keypop { position: absolute; z-index: 5; display: flex; align-items: center; gap: 6px; padding: 8px;
+  background: var(--card); border: 1px solid var(--border); border-radius: 10px;
+  box-shadow: 0 6px 20px rgba(0,0,0,.18); }
+.keypop .tiny { width: 56px; }
+.keypop .slash { color: var(--muted); }
+/* 歌词录入框（阶段 8.7）：盖在音符下面、歌词所在的那一行 */
+.lyricbox { position: absolute; z-index: 5; display: flex; align-items: center; gap: 6px; padding: 2px 6px;
+  background: var(--card); border: 1px solid var(--accent); border-radius: 6px; box-shadow: 0 4px 14px rgba(0,0,0,.16); }
+.lyricbox .lbl { font-size: 11px; white-space: nowrap; }
+.lyricbox input { field-sizing: content; min-width: 48px; max-width: 320px; padding: 2px 0; border: 0; outline: none; background: none; color: var(--text); font: inherit; font-size: 17px; }
+/* 谱面右键菜单（阶段 8.4） */
+.menu { position: fixed; z-index: 70; min-width: 220px; max-height: calc(100vh - 8px); overflow-y: auto; padding: 5px; outline: none;
+  background: var(--card); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 6px 20px rgba(0,0,0,.18); }
+.menuitem { display: flex; align-items: center; justify-content: space-between; gap: 24px; width: 100%; padding: 5px 10px;
+  border: 0; border-radius: 6px; background: none; color: var(--text); font: inherit; font-size: 13px; text-align: left; white-space: nowrap; }
+.menuitem kbd { font: 12px/1.4 Consolas, monospace; color: var(--muted); }
+.menuitem:hover:not(:disabled), .menuitem:focus { background: var(--accent-tint); outline: none; }
+.menuitem:disabled { color: var(--faint); }
+.menuline { height: 1px; margin: 4px 8px; background: var(--border); }
+/* 记号调色板（阶段 8.2）：谱面左边一栏，开着时谱面让出宽度、照新宽度重排。 */
+.grmain { display: flex; align-items: stretch; gap: 10px; flex: 0 1 auto; min-height: 0; }
+.grmain > .graphical-container { flex: 1; min-width: 0; }
+.palette { flex: none; width: 138px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; }
+.paltitle { color: var(--muted); font-size: 11.5px; margin-bottom: 5px; }
+.palgrid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
+.palbtn { height: 28px; min-width: 0; padding: 0; border: 1px solid var(--border); border-radius: 7px;
+  background: var(--card); color: var(--text); font: inherit; font-size: 13px; cursor: pointer; }
+.palbtn.dynamic { font: italic 700 14px "Jianpu Text", serif; }
+.palbtn.long { font-size: 11px; letter-spacing: -.02em; }
+.palbtn:hover { border-color: var(--accent); }
+.palbtn[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
+.palbtn[aria-disabled="true"] { opacity: .45; cursor: default; }
+
+/* 谱面工具条（阶段 8.0c）：主画布自己的一行——左边播放，右边表头、跳转、力度、缩放。
+   只在有谱面时出现。播放键在音频没准备好时置灰而不隐藏：以前播放条画在谱面下方、
+   音频就绪才冒出来，一冒出来谱面视口就矮一截。 */
+.grtoolbar { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; flex-wrap: wrap; }
+.grtoolbar .grtransport { display: flex; align-items: center; gap: 8px; }
+/* 右边这组整块折行：两栏布局下谱面卡片最窄约 400 px，放不下一行时它整组落到第二行、仍靠右，
+   不会一个个零散地掉下去。 */
+.grtoolbar .grtools { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+.grtoolbar .grjump { flex: none; display: flex; align-items: center; gap: 6px; }
+.grtoolbar .grjump .lbl { margin-bottom: 0; white-space: nowrap; }
+.grtoolbar .grjump .textinput { width: 64px; height: 28px; padding: 4px 8px; font-size: 12.5px; }   /* 与按钮同高 */
+.grtoolbar .grzoom { flex: none; }
+/* 表头浮层：标题/作曲/速度。工具条上的「表头」按钮或点谱面上画出的标题、作曲打开。 */
+.playpop { position: fixed; inset: auto; margin: 0; width: 190px; padding: 6px 12px; border: 1px solid var(--border); border-radius: 10px;
+  background: var(--card); color: inherit; box-shadow: 0 8px 24px rgb(0 0 0 / .16); font-size: 13px; }
+.playpop label { display: flex; align-items: center; justify-content: space-between; height: 34px; }
+.playpop select { width: 84px; height: 28px; padding: 2px 8px; font-size: 12.5px; }
+.hdrpop { flex-direction: column; align-items: stretch; gap: 10px; width: min(280px, calc(100% - 8px)); padding: 12px; }
+.hdrpop:focus { outline: none; }
+.hdrpop .field.narrow { width: 96px; }
+.hdrpop .row { display: flex; align-items: center; gap: 8px; }
+.hdrpop .row .textinput { width: 60px; }
+.hdrpop .row > :is(.primary, .ghost) { padding: 7px 10px; font-size: 13px; box-shadow: none; }
+.pvbtn.wide { width: 52px; font-size: 11px; font-variant-numeric: tabular-nums; }
+.grtransport .num { color: var(--muted); font-size: 12px; }
 .preview .placeholder { color: var(--faint); font-size: 13px; display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center; }
 .preview .placeholder svg { width: 40px; height: 40px; opacity: .7; }
 .preview .stage audio { width: min(420px, 90%); }
@@ -159,6 +266,22 @@ button { font-family: inherit; cursor: default; }
   transform: translateY(-70%) rotate(45deg); pointer-events: none;
 }
 .checkrow { display: flex; align-items: center; gap: 9px; padding: 2px 1px; font-size: 13.5px; color: var(--text); }
+.textinput {
+  width: 100%; box-sizing: border-box;
+  padding: 9px 11px; border: 1px solid var(--border-strong); border-radius: 9px;
+  background: var(--inset); font-size: 13.5px; color: var(--text); font-family: inherit;
+}
+.textinput.num { text-align: center; }
+.textinput:focus { outline: none; border-color: var(--accent); }
+
+/* 新建简谱向导 */
+.newscore-sheet { width: min(460px, calc(100vw - 48px)); }
+.newscore-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 14px; }
+.newscore-grid .span2 { grid-column: 1 / -1; }
+.timesigrow { display: flex; align-items: center; gap: 8px; }
+.timesigrow .textinput.num { width: 64px; flex: none; }
+.timesigrow .timesig-sep { font-size: 15px; color: var(--faint); }
+.timesigrow .selectwrap { flex: 1; }
 .primary {
   display: flex; align-items: center; justify-content: center; gap: 8px;
   width: 100%; padding: 12px 14px; border: 0; border-radius: 10px;
@@ -262,8 +385,42 @@ button { font-family: inherit; cursor: default; }
 /* ── 预览页（简谱/五线谱）─────────────────────────────────────────────── */
 .content.two { grid-template-columns: 320px minmax(0,1fr); }
 /* 编辑页：参考图/简谱预览 与 文本编辑 各占一半（对应旧 Flet 版两侧 expand=True
-   等权重的 Row 布局），不该用 .content.two 那套「窄侧栏 + 主区」的文件列表比例。 */
-.content.editor { grid-template-columns: 1fr 1fr; }
+   等权重的 Row 布局），不该用 .content.two 那套「窄侧栏 + 主区」的文件列表比例。
+   必须是 minmax(0,1fr) 而不是 1fr：1fr 的下限是内容的最小宽度，图形谱是一整行、
+   上万像素宽，会把左栏撑到同样宽，结果滚动的是整页而不是谱面窗格——跳到第 N 小节、
+   播放跟随都失效，缩放按钮被挤出屏幕（5.6b-1 起如此，V1b 冒烟测试发现）。 */
+/* 阶段 8.0a：谱面做主画布。左上谱面、右上参考侧栏（参考图 / PDF 预览），文本是横跨两列的底栏。
+   侧栏与底栏都只用 CSS 显隐、不重建 DOM——选区、光标、撤销栈因此原样保住；侧栏开关
+   改变谱面宽度，由 V2d 的 ResizeObserver 重排、V2e 的滚动锚点把视野留在同一段音乐上。 */
+.content.editor {
+  grid-template-columns: minmax(0,3fr) minmax(0,2fr);
+  grid-template-rows: minmax(0,1fr) auto;
+  grid-template-areas: "main side" "text text";
+}
+.content.editor > .edmain { grid-area: main; }
+.content.editor > .edside { grid-area: side; }
+.content.editor > .edtext { grid-area: text; }
+.content.editor.side-off { grid-template-columns: minmax(0,1fr); grid-template-areas: "main" "text"; }
+.content.editor.side-off > .edside { display: none; }
+.content.editor.text-only { grid-template-columns: repeat(2, minmax(0,1fr)); grid-template-rows: max-content minmax(0,1fr); grid-template-areas: "side main" "side text"; }
+.content.editor.text-only.side-off { grid-template-columns: minmax(0,1fr); grid-template-areas: "main" "text"; }
+/* 没开图形编辑器：左边参考与预览，右边一直展开的文本 */
+.text-only :is(#ed-gr-stage, #ed-text-toggle, #ed-selinfo, #ed-keys) { display: none; }
+.text-only > .edmain > .toolrow { border-bottom: 0; }
+.text-only > .edtext > .edtext-head { justify-content: flex-end; }
+.content.text-only > .edtext > .ed-body { display: flex; flex: 1; height: auto; }
+.content.text-only > .edtext > .ed-status { display: flex; }
+.edside .drawer-close { display: none; }   /* 只在窄屏抽屉里出现（宽屏下用主画布上的开关） */
+.chipbtn[aria-pressed="true"] { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 40%, var(--border)); }
+.edtext > .edtext-head { padding: 6px 10px; }
+.edtext-head #ed-keys { margin-left: auto; }   /* 快捷键与符号参考靠右放在一起（8.0c、8.3） */
+.ed-selinfo { flex: 0 1 auto; min-width: 0; padding: 0 6px; font-size: 12.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }   /* 状态栏（8.5） */
+.edtext-head .chipbtn { flex: none; }
+.edtext .chev { transition: transform .15s; }
+.edtext .ed-body { flex: none; height: clamp(140px, 30vh, 340px); }
+.edtext.collapsed > .edtext-head { border-bottom: none; }
+.edtext.collapsed .chev { transform: rotate(-90deg); }
+.edtext.collapsed > .ed-body, .edtext.collapsed > .ed-status { display: none; }
 .previewbar { display: flex; align-items: center; gap: 6px; padding: 10px 14px; border-top: 1px solid var(--border); }
 .previewbar .lbl { margin-left: auto; }
 
@@ -285,6 +442,7 @@ button { font-family: inherit; cursor: default; }
   display: grid; place-items: center;
 }
 .pvbtn:hover:not(:disabled) { background: var(--accent-tint); color: var(--accent); }
+.pvbtn[aria-pressed="true"] { background: var(--accent-tint); color: var(--accent); }
 .pvbtn:disabled { opacity: .4; }
 .pvbtn svg { width: 15px; height: 15px; }
 
@@ -383,13 +541,19 @@ button { font-family: inherit; cursor: default; }
 .nd-help-body h4:first-child { margin-top: 0; }
 .nd-help-body ol { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 5px; }
 .nd-help-body li { font-size: 13px; line-height: 1.55; color: var(--text); }
+/* 谱面快捷键（阶段 8.3）：键 | 说明，与 MuseScore 不同的另起一行标出来 */
+.keylist { margin: 0; display: grid; grid-template-columns: 116px minmax(0, 1fr); gap: 7px 12px; align-items: baseline; }
+.keylist dt, .keylist dd { margin: 0; font-size: 13px; line-height: 1.5; color: var(--text); }
+.keylist kbd { font: 12px/1.6 Consolas, monospace; white-space: pre; padding: 1px 7px; border: 1px solid var(--border); border-radius: 5px; background: var(--inset); }
+.keydiff { display: block; font-size: 12px; color: var(--accent); }
 .nd-help-credit {
   margin: 0; padding-top: 12px; border-top: 1px solid var(--border);
   font-size: 11.5px; line-height: 1.5; color: var(--faint); user-select: text; word-break: break-word;
 }
 
 /* ── 简谱编辑页 ─────────────────────────────────────────────────────────── */
-.tabgroup .tab { width: auto; padding: 0 14px; font-size: 12.5px; }
+.tabgroup { flex: none; }   /* 标签不让位给旁边的文件名（8.0c：1000 px 下被挤成两行字） */
+.tabgroup .tab { width: auto; padding: 0 14px; font-size: 12.5px; white-space: nowrap; }
 .tabgroup .tab[aria-selected="true"] { background: var(--accent-tint); color: var(--accent); border-color: var(--accent); z-index: 1; }
 #ed-ref-stage img { max-width: 100%; max-height: 100%; border-radius: 8px; box-shadow: var(--shadow); background: #fff; object-fit: contain; }
 .dirty-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--warning); flex: none; }
@@ -408,14 +572,33 @@ button { font-family: inherit; cursor: default; }
   user-select: none; white-space: pre;
 }
 .ed-gutter .cur { color: var(--accent); font-weight: 700; }
-.ed-text {
-  flex: 1; min-width: 0; border: 0; outline: none; resize: none;
+
+/* 简谱语法高亮 + 实时校验（阶段1）：.ed-highlight 与 .ed-text 严格同字体/同内边距、
+   绝对定位重叠；真正可见的彩色文字来自 .ed-highlight 的 span（见 editor-text.js），
+   .ed-text 本身文字透明——只负责光标/选区/键盘输入这些原生 textarea 行为。
+   两者滚动位置由 editor-text.js 在 textarea 的 scroll/input 事件里同步。 */
+.ed-text-wrap { position: relative; flex: 1; min-width: 0; }
+.ed-highlight, .ed-text {
+  position: absolute; inset: 0; margin: 0; border: 0;
   padding: 10px 12px;
   font: 13px/1.6 Consolas, "Courier New", monospace;
-  color: var(--text); background: transparent;
-  white-space: pre; overflow: auto; user-select: text;
-  caret-color: var(--accent);
+  white-space: pre;
 }
+.ed-highlight {
+  color: var(--text); overflow: hidden; pointer-events: none; user-select: none;
+}
+.ed-highlight .tok-header { color: var(--accent); }
+.ed-highlight .tok-comment { color: var(--faint); font-style: italic; }
+.ed-highlight .tok-bar { color: var(--faint); }
+.ed-highlight .tok-err { text-decoration: underline wavy var(--danger); text-underline-offset: 2px; }
+.ed-highlight .tok-info { color: var(--faint); text-decoration: underline dotted var(--faint); text-underline-offset: 2px; }
+.ed-highlight .measure-warn { background: var(--warning-tint); border-radius: 2px; }
+.ed-text {
+  outline: none; resize: none; z-index: 1;
+  color: transparent; background: transparent;
+  overflow: auto; user-select: text; caret-color: var(--accent);
+}
+.ed-text::selection { background: var(--accent-tint-2); }
 .ed-text:disabled { opacity: .5; }
 .ed-symbols {
   flex: none; width: 240px; overflow-y: auto;
@@ -462,18 +645,65 @@ pre.license {
 .grip-ne { top: 0; right: 0; width: 12px; height: 12px; cursor: nesw-resize; }
 .grip-sw { bottom: 0; left: 0; width: 12px; height: 12px; cursor: nesw-resize; }
 
-/* toast */
-.toast {
+/* toast — 可堆叠（core.js:toast()），纵向排列，各自独立显隐 */
+.toast-host {
   position: fixed; left: 50%; bottom: 26px; transform: translateX(-50%);
-  z-index: 60; background: var(--card); color: var(--text);
-  border: 1px solid var(--border-strong); border-radius: 10px;
-  padding: 10px 18px; font-size: 13px; box-shadow: var(--shadow);
-  opacity: 0; transition: opacity .2s; pointer-events: none; max-width: 70vw;
+  z-index: 60; display: flex; flex-direction: column-reverse; gap: 8px;
+  align-items: center; pointer-events: none;
 }
-.toast.show { opacity: 1; }
+.toast {
+  background: var(--card); color: var(--text);
+  border: 1px solid var(--border-strong); border-left: 3px solid var(--border-strong);
+  border-radius: 10px; padding: 10px 18px; font-size: 13px; box-shadow: var(--shadow);
+  opacity: 0; transform: translateY(6px); transition: opacity .2s, transform .2s;
+  pointer-events: none; max-width: 70vw;   /* 只是告知的提示条不挡下面的谱面（#19） */
+}
+.toast.clickable, .toast:has(.toast-action) { pointer-events: auto; }
+.toast.show { opacity: 1; transform: translateY(0); }
+.toast.sev-error { border-left-color: var(--danger); }
+.toast.sev-warning { border-left-color: var(--warning); }
+.toast.sev-info { border-left-color: var(--accent); }
+.toast.clickable { cursor: pointer; }
+.toast-action { display: block; margin-top: 8px; }
+.toast.clickable:hover { border-color: var(--accent); }
 
 @media (max-width: 880px) {
-  .content, .content.two, .content.editor { grid-template-columns: 1fr; }
+  .content, .content.two { grid-template-columns: 1fr; }
   .preview .stage { min-height: 260px; }
+  /* 阶段 8.0b：窄屏下谱面占满宽度、页面不滚——谱面卡片吃掉底栏以外的全部高度，纵向滚的只有
+     谱面容器自己（V2e 跟随的就是它）。侧栏改为盖在谱面上的浮层抽屉：不占栅格，所以开关它谱面
+     宽度不变、不重排，选区与滚动位置原封不动。底栏行用 max-content：auto 行在容器不够高时会被
+     挤小（.card 的 min-height: 0 允许它缩）。 */
+  .content.editor, .content.editor.side-off { position: relative; grid-template-columns: minmax(0,1fr);
+    grid-template-rows: minmax(0,1fr) max-content; grid-template-areas: "main" "text"; }
+  .content.editor.text-only, .content.editor.text-only.side-off { grid-template-columns: minmax(0,1fr); grid-template-rows: max-content minmax(0,1fr); grid-template-areas: "main" "text"; }
+  .content.editor > .edside, .content.editor.side-off > .edside {
+    display: flex; grid-area: auto; position: absolute; top: 16px; right: 16px; bottom: 16px; z-index: 20;
+    width: min(440px, calc(100% - 64px)); box-shadow: 0 12px 40px rgba(0,0,0,.28);
+    /* 关着时淡出、不 display:none：PDF 画框保持尺寸，打开时不必再等一次重排重绘。也不能整个移出
+       视野——带 transform 的元素照样算进滚动容器的溢出，实测停在右侧视野外时编辑页会横向滚动；
+       12px 的位移留在 .content 的 16px 内边距里。 */
+    opacity: 0; transform: translateX(12px); visibility: hidden; pointer-events: none;
+    transition: opacity .18s, transform .18s, visibility .18s; }
+  .content.editor.drawer-open > .edside { opacity: 1; transform: none; visibility: visible; pointer-events: auto; }
+  .edside .drawer-close { display: inline-grid; }
+  /* 窄屏：调色板改成谱面上方的一条，横着滚，不占谱面宽度 */
+  .grmain { flex-direction: column; }
+  .palette { width: auto; flex-direction: row; overflow: auto hidden; padding-bottom: 4px; }
+  .palgroup { display: flex; align-items: center; gap: 6px; }
+  .paltitle { margin: 0; white-space: nowrap; }
+  .palgrid { display: flex; }
+  .palbtn { flex: none; width: 40px; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+
+/* 阶段 V5a：按编辑器排版导出——谱面的各页放在 #score-print 里，打印时只印它。 */
+#score-print { display: none; }
+@media print {
+  @page { size: 210mm 297mm; margin: 0; }
+  html:has(#score-print), body:has(#score-print) { display: block; height: auto; overflow: visible; background: none; }
+  body:has(#score-print) > :not(#score-print) { display: none !important; }
+  #score-print { display: block; }
+  #score-print > svg { display: block; break-inside: avoid; }
+  #score-print > svg + svg { break-before: page; }
+}

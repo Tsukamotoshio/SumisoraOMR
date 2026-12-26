@@ -1,4 +1,5 @@
 # core/notation/jianpu/measure.py — Measure-level operations for Jianpu conversion.
+from fractions import Fraction
 from typing import Optional
 
 from music21 import chord as m21chord, note as m21note
@@ -91,10 +92,10 @@ def pad_measure_to_bar(notes: list[JianpuNote], bar_units: int) -> list[JianpuNo
         return list(notes)
 
     rest_proto = JianpuNote('0', '', 0, 0, 1.0, 0, None, True)
-    total = 0
+    total: float | Fraction = 0
     result: list[JianpuNote] = []
 
-    def _fill_rest(remaining: int) -> None:
+    def _fill_rest(remaining: float | Fraction) -> None:
         """Append rest chunk(s) to result until *remaining* units are consumed."""
         while remaining >= 2:
             for u, dur in _ALLOWED_UNITS_DESC:
@@ -106,7 +107,8 @@ def pad_measure_to_bar(notes: list[JianpuNote], bar_units: int) -> list[JianpuNo
                 break  # no chunk fits (remaining < 2 units)
 
     for note in notes:
-        u = _DURATION_TO_UNITS.get(note.duration) or max(2, round(note.duration * 16))
+        u = note.quarters * 16 if note.tuplet else (
+            _DURATION_TO_UNITS.get(note.duration) or max(2, round(note.duration * 16)))
         if total >= bar_units:
             break
         if total + u > bar_units:
@@ -139,6 +141,11 @@ def repair_jianpu_measure(measure_notes: list[JianpuNote], measure_length: float
         if remaining <= tol:
             break
 
+        if note.tuplet:      # extract.py 只在小节里没有要取整的连音时才标，这里不会溢出
+            repaired.append(note)
+            current_total += note.quarters
+            continue
+
         note_duration = max(float(note.duration), 0.125)
         if note_duration <= remaining + tol:
             new_note = clone_jianpu_note(note, note_duration)
@@ -149,9 +156,9 @@ def repair_jianpu_measure(measure_notes: list[JianpuNote], measure_length: float
         for piece_idx, piece in enumerate(split_duration_chunks(remaining)):
             if current_total >= measure_length - tol:
                 break
-            # Only the first fragment keeps the syllable — see clone_jianpu_note's
-            # carry_lyrics docstring.
-            new_note = clone_jianpu_note(note, piece, carry_lyrics=(piece_idx == 0))
+            # Only the first fragment keeps the syllable and the dynamic — see
+            # clone_jianpu_note's is_first_fragment docstring.
+            new_note = clone_jianpu_note(note, piece, is_first_fragment=(piece_idx == 0))
             repaired.append(new_note)
             current_total += new_note.duration
 
@@ -168,8 +175,8 @@ def repair_jianpu_measure(measure_notes: list[JianpuNote], measure_length: float
 def clone_monophonic_element(element, duration: float):
     """Clone a music21 element as a monophonic note: chords become the top pitch.
 
-    Propagates ``.lyrics`` onto the new element — constructing a fresh Note from
-    just a pitch otherwise silently drops any attached lyric, which is how the
+    Propagates ``.lyrics``, articulations and expressions onto the new element —
+    constructing a fresh Note from just a pitch otherwise silently drops any attached lyric, which is how the
     lyrics-support work first surfaced this (see docs/修复计划2与简谱编辑器规划.md's
     B10 appendix): note_to_jianpu() reads ``element.lyrics``, but every element
     on the extraction hot path passes through here first, so without this the
@@ -182,9 +189,11 @@ def clone_monophonic_element(element, duration: float):
     elif isinstance(element, m21chord.Chord):
         top_pitch = max(element.pitches, key=lambda pitch: pitch.midi)
         new_element = m21note.Note(top_pitch)
-        new_element.lyrics = list(element.lyrics)
     else:
         new_element = m21note.Note(element.pitch)
+    if not isinstance(element, m21note.Rest):
         new_element.lyrics = list(element.lyrics)
+        new_element.articulations = list(element.articulations)
+        new_element.expressions = list(element.expressions)
     new_element.duration.quarterLength = normalized_duration
     return new_element

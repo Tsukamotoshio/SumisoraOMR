@@ -1,21 +1,26 @@
 # core/notation/jianpu/extract.py — Voice analysis and score extraction for Jianpu.
 import logging as _logging
+from collections.abc import Sequence
 from typing import Optional
 
-from music21 import chord as m21chord, note as m21note, stream
+from music21 import chord as m21chord, dynamics as m21dynamics, expressions as m21expressions, key as m21key, layout as m21layout, note as m21note, spanner as m21spanner, stream, tempo as m21tempo
 
-from ...config import JianpuNote
+from ...config import ALLOWED_JIANPU_DURATIONS, JianpuNote
 from ...utils import log_message
 from .primitives import (
+    DYNAMIC_MARKS,
     MAX_SANE_BARS,
     _QL_TO_ANACRUSIS_CODE,
+    _format_key_header,
     infer_duration_dots,
+    key_header_tonic_semitone,
     normalize_jianpu_duration,
     note_to_jianpu,
     split_duration_chunks,
 )
 from .measure import (
     _detect_trailing_rest_pickup,
+    _parse_bar_units,
     clone_monophonic_element,
     repair_jianpu_measure,
 )
@@ -36,6 +41,67 @@ def strip_grace_notes(score) -> int:
             container.remove(el)
             removed += 1
     return removed
+
+
+def _move_fermatas_to_tie_starts(part) -> None:
+    """Move a fermata on a held note's later part to where the note begins, in place.
+
+    Jianpu writes the later parts as dashes, which carry no marks. Only the
+    fermata moves: it holds the note's end wherever it is printed, while an
+    accent or a wedge there says nothing about the note's beginning.
+    """
+    starts: dict[int, m21note.NotRest] = {}      # 音高 -> 正在延续的音
+    for element in part.flatten().notes:
+        if element.tie is None or not element.pitches:
+            continue
+        pitch = max(p.midi for p in element.pitches)
+        if element.tie.type == 'start':
+            starts[pitch] = element
+            continue
+        fermatas = [e for e in element.expressions if isinstance(e, m21expressions.Fermata)]
+        if fermatas and pitch in starts:
+            element.expressions = [e for e in element.expressions if e not in fermatas]
+            starts[pitch].expressions.append(fermatas[0])
+
+
+def _triplet_members(elements: list, measure_length: float) -> dict[int, tuple[float, bool]]:
+    """The notes and rests of one voice's measure that are in triplets: id -> (written length, whether it ends one).
+
+    Only triplets as written on a page: marked where they end in the score,
+    filling a plain note value and inside the measure. One whose notes overlap
+    has a misread rhythm, and there bracketing some of them would make the rest
+    worse: it gives none. Nor does one that also has tuplets left unbracketed:
+    those are rounded, and only a measure rounded as a whole comes out full.
+    What is not returned is written as if there were no
+    tuplets, like tuplets of other numbers.
+    """
+    tol = 0.01
+    ordered = sorted((e for e in elements if e.duration.quarterLength > 0), key=lambda e: float(e.offset))
+    end = 0.0
+    for element in ordered:
+        if float(element.offset) < end - tol:
+            return {}
+        end = float(element.offset) + float(element.duration.quarterLength)
+    members: dict[int, tuple[float, bool]] = {}
+    run: list = []
+    for element in ordered:
+        marks = element.duration.tuplets
+        if len(marks) != 1 or (marks[0].numberNotesActual, marks[0].numberNotesNormal) != (3, 2):
+            run = []
+            continue
+        if run and abs(float(run[-1].offset + run[-1].duration.quarterLength - element.offset)) > tol:
+            run = []
+        run.append(element)
+        if marks[0].type in ('stop', 'startStop'):
+            written = [float(e.duration.quarterLength * 3 / 2) for e in run]
+            if (len(run) > 1 and element.offset + element.duration.quarterLength <= measure_length + tol
+                    and all(w in ALLOWED_JIANPU_DURATIONS for w in written)
+                    and sum(written) / 3 in ALLOWED_JIANPU_DURATIONS and not infer_duration_dots(sum(written) / 3)):
+                for e, length in zip(run, written, strict=True):
+                    members[id(e)] = (length, e is run[-1])
+            run = []
+    rounded = any(e.duration.tuplets and id(e) not in members and e.offset < measure_length - tol for e in ordered)
+    return {} if rounded else members
 
 
 def _canonical_offset(seen: dict[int, float], offset: float) -> float:
@@ -187,10 +253,312 @@ def _extract_part_repeat_barlines(part) -> dict[int, dict[str, bool]]:
     return result
 
 
+def _extract_part_volta_brackets(part) -> list[dict]:
+    """Return the volta (1./2. ending) brackets of *part*, as measure ranges.
+
+    ``[{'number': '1', 'first': 41, 'last': 44}, ...]`` — measure indices are
+    0-based, matching ``_extract_part_repeat_barlines``.
+
+    MusicXML writes a volta as a ``<ending type="start">`` / ``type="stop">``
+    pair; music21 turns each pair into one ``RepeatBracket`` spanner. Until
+    now nothing read them, so every 1./2. bracket in an OMR result was dropped
+    on the floor with no warning — the repeat *barlines* came through (they
+    live on ``leftBarline``/``rightBarline``, which the sibling function does
+    read) but the brackets telling you which bar to take on each pass did not.
+
+    A list of ranges, not a measure-keyed dict: a bracket is a span, two of
+    them cannot be keyed by one measure, and a list also sidesteps the JSON
+    string-key round-trip that ``repeat_barlines`` has to undo by hand.
+    """
+    try:
+        from music21 import spanner as m21spanner
+    except ImportError:
+        return []  # pragma: no cover - music21 is always present in the app runtime
+
+    measures = list(part.getElementsByClass('Measure'))
+    if len(measures) > MAX_SANE_BARS:
+        measures = measures[:MAX_SANE_BARS]
+    index_of = {id(m): i for i, m in enumerate(measures)}
+
+    out: list[dict] = []
+    for bracket in part.getElementsByClass(m21spanner.RepeatBracket):
+        # **getFirst()/getLast(), not getSpannedElements()**: a RepeatBracket
+        # holds only its endpoints, so a 4-measure bracket arrives as 2
+        # elements. Iterating the spanned list as "the measures covered" would
+        # silently drop the middle of every bracket longer than two bars
+        # (measured: Do_You_Hear_the_People_Sing's first bracket spans 41-44
+        # and holds exactly 2 elements).
+        first_m, last_m = bracket.getFirst(), bracket.getLast()
+        first = index_of.get(id(first_m))
+        last = index_of.get(id(last_m))
+        if first is None or last is None:
+            continue                      # outside the sane-bars cap, or detached
+        if last < first:
+            first, last = last, first
+        number = str(getattr(bracket, 'number', '') or '').strip()
+        if not number:
+            continue                      # an unnumbered bracket has nothing to print
+        out.append({'number': number, 'first': first, 'last': last})
+
+    out.sort(key=lambda b: (b['first'], b['number']))
+    return out
+
+
+def _extract_part_dynamics(part) -> dict[int, list[tuple[float, str]]]:
+    """Return the dynamic marks of *part*: measure index -> [(offset, mark), ...].
+
+    Measure *index* (0-based, positional), not the printed measure number: a
+    pickup bar is numbered 0 and OMR output sometimes skips numbers, while the
+    jianpu measure list is built by walking the same sequence positionally.
+    Offsets are quarter lengths from the start of their measure, sorted.
+
+    Only the 22 marks LilyPond defines are kept. jianpu-ly passes any
+    backslash word straight through to LilyPond, so letting an unrecognised
+    one out would turn into a LilyPond error, and the editor's parser would
+    refuse to open the file -- the same whitelist rule as stage 6.1a.
+    """
+    found: dict[int, list[tuple[float, str]]] = {}
+    try:
+        measure_streams = list(part.getElementsByClass(stream.Measure))
+    except Exception:
+        return found
+    for idx, measure in enumerate(measure_streams):
+        marks: list[tuple[float, str]] = []
+        for element in measure.recurse().getElementsByClass(m21dynamics.Dynamic):
+            value = str(getattr(element, 'value', '') or '').strip()
+            if value not in DYNAMIC_MARKS:
+                log_message(
+                    f'[jianpu] 第 {idx + 1} 小节的力度记号 "{value}" 不在 LilyPond 的记号表里，已跳过',
+                    _logging.DEBUG,
+                )
+                continue
+            try:
+                offset = float(element.getOffsetInHierarchy(measure))
+            except Exception:
+                offset = float(getattr(element, 'offset', 0.0) or 0.0)
+            marks.append((offset, value))
+        if marks:
+            marks.sort(key=lambda pair: pair[0])
+            found[idx] = marks
+    return found
+
+
+def _attach_dynamics_to_measures(measures: list[list[JianpuNote]],
+                                 dynamics_by_measure: dict[int, list[tuple[float, str]]]) -> None:
+    """Put each mark on the note that sounds it, editing *measures* in place.
+
+    Run on the finished measure list, so the offsets are the ones the text will
+    actually have (repair_jianpu_measure may have trimmed or padded).
+
+    A mark landing between two notes goes on the **later** one, and one left
+    over past the last note of its measure moves to the first note of the next
+    measure. That is what LilyPond itself does with a dynamic that has no note
+    before it -- pixel-verified, see tests/test_jianpu_dynamics.py's header --
+    so the text says what the page will show. A note that already carries a
+    mark keeps it: LilyPond discards the second one, and the editor's parser
+    rejects a file that writes two on one note.
+    """
+    if not dynamics_by_measure:
+        return
+    tol = 0.01
+    carried: list[str] = []          # marks pushed past the end of their measure
+    for idx, notes in enumerate(measures):
+        pending = [(0.0, value) for value in carried]
+        carried = []
+        pending.extend(dynamics_by_measure.get(idx, ()))
+        if not pending:
+            continue
+        starts: list[float] = []
+        running = 0.0
+        for note in notes:
+            starts.append(running)
+            running += float(note.quarters)
+        for offset, value in pending:
+            target = next((i for i, start in enumerate(starts) if start >= offset - tol), None)
+            if target is None:
+                carried.append(value)
+                continue
+            if notes[target].dynamic:
+                log_message(
+                    f'[jianpu] 第 {idx + 1} 小节同一个音符上有两个力度记号，'
+                    f'保留先出现的 "{notes[target].dynamic}"，丢弃 "{value}"',
+                    _logging.DEBUG,
+                )
+                continue
+            notes[target].dynamic = value
+    for value in carried:
+        log_message(
+            f'[jianpu] 末尾的力度记号 "{value}" 后面已没有音符可附着，已丢弃',
+            _logging.DEBUG,
+        )
+
+
+def _attach_slurs(measures: list[list[JianpuNote]], part, voice_id: Optional[str] = None) -> None:
+    """Put *part*'s slurs on the notes of *measures*, both ends or neither.
+
+    An end is found by the note sounding there and its pitch, and the slur goes
+    to the voice it begins in (*voice_id*; None: any). An end on a held note goes
+    to where the note began. Left out: a slur around or across a shorter one, and
+    one with a syllable after its first note, which jianpu-ly has no way to write.
+    """
+    # stripTies 会把音符另放进它自己的小节，所以从小节往下找，不从音符往上问
+    where: dict[int, tuple[int, float]] = {}      # 音符 -> (小节, 小节内位置)
+    own: set[int] = set()      # 本声部的音符
+    for i, measure in enumerate(part.getElementsByClass(stream.Measure)):
+        for voice in list(measure.voices) or [measure]:
+            for element in voice.recurse().notes:
+                where[id(element)] = i, float(element.getOffsetInHierarchy(measure))
+                if voice is measure or voice_id in (None, str(voice.id)):
+                    own.add(id(element))
+    written = [note for measure in measures for note in measure]
+    spans: list[list[tuple[float, float, int]]] = []      # 每小节各音的 (起点, 终点, written 里的下标)
+    k = 0
+    for measure in measures:
+        end = 0.0
+        spans.append([])
+        for note in measure:
+            start, end = end, end + float(note.quarters)
+            spans[-1].append((start, end, k))
+            k += 1
+
+    def find(element) -> int | None:
+        index, offset = where.get(id(element), (len(measures), 0.0))
+        if index >= len(measures):
+            return None
+        i = next((k for start, end, k in spans[index] if start <= offset + 0.01 < end), None)
+        while i and written[i].symbol == '-':
+            i -= 1
+        return i if i is not None and written[i].midi in {p.midi for p in element.pitches} else None
+
+    pairs: list[tuple[int, int]] = []
+    for slur in part.recurse().getElementsByClass(m21spanner.Slur):
+        if id(slur.getFirst()) not in own:
+            continue
+        first, last = find(slur.getFirst()), find(slur.getLast())
+        if first is not None and last is not None and first < last:
+            pairs.append((first, last))
+    # 短的优先：语料里套在外面的长线多半是 OMR 把两条线的头尾配错了
+    kept: list[tuple[int, int]] = []
+    for first, last in sorted(pairs, key=lambda pair: pair[1] - pair[0]):
+        if (any(first < b and a < last for a, b in kept)
+                or any(note.lyrics for note in written[first + 1:last + 1])):
+            continue
+        written[first].slur_start = written[last].slur_end = True
+        kept.append((first, last))
+
+
+def _rescue_dynamics_from_lyrics(measures: list[list[JianpuNote]]) -> None:
+    """Turn a lyric syllable that is really a dynamic back into a mark.
+
+    OMR reads the dynamic printed under a staff as a lyric now and then. On the
+    local corpus that is 3 files of 40 -- Bakamitai's ``mf``, Sunset_Waltz's
+    ``PP``, Somnus's ``mf`` -- and in two of them it is the *only* lyric in the
+    file, so the whole ``L:`` line exists to print the mark as a word under one
+    note. Without this the mark is both in the wrong place and in the wrong
+    role, and no amount of reading ``<dynamics>`` finds it: it never was one.
+
+    Only a standalone syllable qualifies. One hyphenated to the next, or one
+    continuing the previous, is part of a word (``mf-`` in "mf-ter" would be
+    absurd, but the guard costs nothing and the corpus cannot prove a negative).
+    Case is ignored because the text comes from OCR -- 'PP' for 'pp' -- and the
+    mark is stored in LilyPond's own spelling. A note that already carries a
+    mark is left alone: there the lyric is evidence of something else, and
+    guessing which of the two to keep is worse than printing what was read.
+    """
+    canonical = {mark.lower(): mark for mark in DYNAMIC_MARKS}
+    notes = [note for measure in measures for note in measure]
+    for idx, note in enumerate(notes):
+        if note.dynamic or not note.lyrics:
+            continue
+        for verse, (text, hyphenated) in list(note.lyrics.items()):
+            if hyphenated:
+                continue
+            mark = canonical.get(text.strip().lower())
+            if mark is None:
+                continue
+            # 前一个带本段歌词的音符若把音节连过来，这里就是一个词的后半截。
+            previous = next(
+                (notes[j].lyrics[verse] for j in range(idx - 1, -1, -1) if verse in notes[j].lyrics),
+                None,
+            )
+            if previous is not None and previous[1]:
+                continue
+            note.dynamic = mark
+            del note.lyrics[verse]
+            log_message(f'[jianpu] 歌词里的 "{text}" 认作力度记号 \\{mark}', _logging.DEBUG)
+            break
+
+
+def score_tempos(score) -> tuple[int, list[dict]]:
+    """The tempo *score* opens with, in quarters a minute (0: none printed), and those that take
+    over later, as ``JianpuSection.changes``. A mark inside a measure counts from its start;
+    of several, the last. What follows the opening one in the first measure counts from the second.
+
+    When more than a quarter of the measures change it, it is a performance's timing (an
+    imported MIDI file), not notation: then only the opening tempo is kept.
+    """
+    at: dict[int, int] = {}
+    count = 0
+    for part in score.parts or [score]:
+        measures = list(part.getElementsByClass(stream.Measure))
+        count = max(count, len(measures))
+        for index, measure in enumerate(measures):
+            found = [round(mark.getQuarterBPM()) for mark in measure.recurse().getElementsByClass(m21tempo.MetronomeMark)
+                     if mark.number and not mark.numberImplicit]
+            found = [qpm for qpm in found if qpm > 0]
+            if found and index not in at:
+                at[index] = found[-1] if index else found[0]
+                if not index and len(found) > 1:
+                    at[1] = found[-1]
+    opening = in_force = at.pop(0, 0)
+    changes: list[dict] = []
+    for index, qpm in sorted(at.items()):
+        if qpm != in_force:
+            in_force = qpm
+            changes.append({'at': index, 'token': f'4={qpm}'})
+    return opening, changes if len(changes) * 4 <= count else []
+
+
+def part_changes(part, key_header: str) -> list[dict]:
+    """The meters and keys that take over inside *part*, as ``JianpuSection.changes``.
+
+    *key_header* is the key the score opens in; a signature that does not name its
+    mode keeps that of the key before.
+
+    Two kinds of misreading are left out, both seen in the scores we have: a meter
+    as long as the one before (16/16 for 4/4), and a key that holds for exactly one
+    printed line, whose signature was misread on that line alone.
+    """
+    measures = list(part.getElementsByClass(stream.Measure))
+    lines = [0, *(i for i, m in enumerate(measures) if i and any(
+        layout.isNew for layout in m.getElementsByClass((m21layout.SystemLayout, m21layout.PageLayout))))]
+    one_line = set(zip(lines, lines[1:], strict=False))
+    keys = [(i, m.keySignature) for i, m in enumerate(measures) if i and m.keySignature]
+    changes: list[dict] = []
+    for (index, key), following in zip(keys, [*(i for i, _ in keys[1:]), None], strict=False):
+        if (index, following) in one_line:
+            continue
+        if not isinstance(key, m21key.Key):
+            key = key.asKey('minor' if key_header.startswith('6') else 'major')
+        header = _format_key_header(key.tonic, key.mode)
+        if header != key_header:
+            key_header = header
+            changes.append({'at': index, 'token': header})
+    first = part.recurse().getElementsByClass('TimeSignature').first()
+    bar = _parse_bar_units(first.ratioString if first else '4/4')
+    for index, measure in enumerate(measures):
+        meter = measure.timeSignature
+        if index and meter and _parse_bar_units(meter.ratioString) != bar:
+            bar = _parse_bar_units(meter.ratioString)
+            changes.append({'at': index, 'token': meter.ratioString})
+    return sorted(changes, key=lambda change: change['at'])
+
+
 def extract_jianpu_measures(score, key_tonic_semitone: int = 0,
                              _part=None, _voice_id: str = '1',
                              _multi_voice_mode: bool = False,
-                             _is_primary_voice: bool = True) -> tuple[list[list[JianpuNote]], str]:
+                             _is_primary_voice: bool = True,
+                             changes: Sequence[dict] = ()) -> tuple[list[list[JianpuNote]], str]:
     """
     Extract jianpu measure list and time signature from a music21 score.
     Merges polyphony by offset; fills gaps and overflows with rests at bar boundaries.
@@ -208,8 +576,10 @@ def extract_jianpu_measures(score, key_tonic_semitone: int = 0,
                          flat measure content when the measure has no explicit voice
                          containers.  Secondary voices (``_is_primary_voice=False``) emit
                          rests in such measures.
+    changes            : The meters and keys that take over on the way, see part_changes().
     """
     part = _part if _part is not None else (score.parts[0] if score.parts else score.flatten())
+    _move_fermatas_to_tie_starts(part)
     time_signature = '4/4'
     nominal_measure_length = 4.0
     time_sig = part.recurse().getElementsByClass('TimeSignature')
@@ -252,6 +622,13 @@ def extract_jianpu_measures(score, key_tonic_semitone: int = 0,
 
     tol = 0.01
     for _m_idx, measure in enumerate(measure_streams):
+        for change in changes:
+            if change['at'] != _m_idx:
+                continue
+            if '=' in change['token']:
+                key_tonic_semitone = key_header_tonic_semitone(change['token'])
+            else:
+                nominal_measure_length = _parse_bar_units(change['token']) / 16
         if _m_idx == 0 and _first_measure_length_override is not None:
             measure_length = _first_measure_length_override
         else:
@@ -310,6 +687,7 @@ def extract_jianpu_measures(score, key_tonic_semitone: int = 0,
             else:
                 _flat_all = list(measure_src.flatten().notesAndRests)
 
+        triplets = _triplet_members(_flat_all, measure_length)
         for element in _flat_all:
             offset = _canonical_offset(_offset_seen, float(element.offset))
             if offset >= measure_length - tol:
@@ -319,7 +697,8 @@ def extract_jianpu_measures(score, key_tonic_semitone: int = 0,
             _tie = getattr(element, 'tie', None)
             if _tie is not None and _tie.type in ('stop', 'continue'):
                 available = max(measure_length - offset, 0.125)
-                cont_dur = normalize_jianpu_duration(
+                written, ends = triplets.get(id(element), (0.0, False))
+                cont_dur = written or normalize_jianpu_duration(
                     min(float(element.duration.quarterLength or 1.0), available)
                 )
                 cont = JianpuNote(
@@ -331,6 +710,8 @@ def extract_jianpu_measures(score, key_tonic_semitone: int = 0,
                     duration_dots=infer_duration_dots(cont_dur),
                     midi=None,
                     is_rest=False,
+                    tuplet=3 if written else 0,
+                    tuplet_end=ends,
                 )
                 existing = by_offset.get(offset)
                 if existing is None:
@@ -339,7 +720,12 @@ def extract_jianpu_measures(score, key_tonic_semitone: int = 0,
                     existing.append(cont)
                 continue
             available = max(measure_length - offset, 0.125)
-            candidate = clone_monophonic_element(element, min(float(element.duration.quarterLength or 0.25), available))
+            if id(element) in triplets:
+                written, ends = triplets[id(element)]
+                candidate = note_to_jianpu(clone_monophonic_element(element, written), key_tonic_semitone)
+                candidate.tuplet, candidate.tuplet_end = 3, ends
+            else:
+                candidate = clone_monophonic_element(element, min(float(element.duration.quarterLength or 0.25), available))
             existing = by_offset.get(offset)
             if existing is None:
                 by_offset[offset] = [candidate]
@@ -373,7 +759,7 @@ def extract_jianpu_measures(score, key_tonic_semitone: int = 0,
             for element in by_offset[offset]:
                 if isinstance(element, JianpuNote):
                     measure_notes.append(element)
-                    element_end = max(element_end, offset + element.duration)
+                    element_end = max(element_end, offset + float(element.quarters))
                 else:
                     jn = note_to_jianpu(element, key_tonic_semitone)
                     measure_notes.append(jn)
@@ -394,6 +780,15 @@ def extract_jianpu_measures(score, key_tonic_semitone: int = 0,
 
         measures.append(repair_jianpu_measure(measure_notes, measure_length))
 
+    # Dynamics belong to the staff, not to one voice: attaching them to every
+    # voice of a polyphonic part would print the same mark two to four times.
+    if _is_primary_voice:
+        _attach_dynamics_to_measures(measures, _extract_part_dynamics(part))
+    # The rescue runs for every voice, unlike the line above: a misread mark is
+    # a lyric on one particular note, so it belongs to whichever voice owns it.
+    _rescue_dynamics_from_lyrics(measures)
+    _attach_slurs(measures, part, _voice_id if _multi_voice_mode else None)
+
     return measures, time_signature
 
 
@@ -408,8 +803,14 @@ def extract_strict_jianpu_measures(score, key_tonic_semitone: int = 0,
     _part : If provided, use this Part stream directly instead of score.parts[0].
             All voices are merged (flattened) — use extract_jianpu_measures with
             _voice_id for per-voice extraction.
+
+    Dynamics are *not* carried over here. This path re-slices the notes by bar
+    length and ignores the score's own measures, so a source measure index no
+    longer identifies an output measure — the same reason the caller drops the
+    repeat barlines and volta brackets when it falls back to this function.
     """
     part = _part if _part is not None else (score.parts[0] if score.parts else score.flatten())
+    _move_fermatas_to_tie_starts(part)
     # 合并延音线：同小节 start→stop 对合并为单音符；跨小节 tie 的合并音符由
     # append_element_chunks 正确跨 bar 拆分，因此用 retainContainers=True 即可。
     try:
@@ -498,6 +899,7 @@ def extract_strict_jianpu_measures(score, key_tonic_semitone: int = 0,
         """Split an element across bar boundaries and append chunks to the current measure."""
         nonlocal current_measure, current_pos, measures
         remaining = total_duration
+        begun = False
         while remaining > tol:
             # 安全检查：超过小节上限时提前退出
             if len(measures) >= MAX_SANE_BARS:
@@ -525,7 +927,11 @@ def extract_strict_jianpu_measures(score, key_tonic_semitone: int = 0,
                 return
             for piece in split_duration_chunks(piece_total):
                 element_piece = clone_monophonic_element(element_template, piece)
-                current_measure.append(note_to_jianpu(element_piece, key_tonic_semitone))
+                note = note_to_jianpu(element_piece, key_tonic_semitone)
+                if begun:
+                    note.articulations = []      # 拆成几段的音，记号只印在第一段上
+                begun = True
+                current_measure.append(note)
                 current_pos += piece
             remaining -= piece_total
             # 判断当前位置是否恰好是小节边界

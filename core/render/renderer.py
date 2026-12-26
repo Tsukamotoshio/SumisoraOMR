@@ -4,7 +4,6 @@ import json
 import logging
 import re
 import shutil
-import textwrap
 from pathlib import Path
 from typing import Optional, cast
 
@@ -19,17 +18,20 @@ from ..config import (
 from ..notation.jianpu import (
     build_jianpu_ly_text,
     choose_measures_per_line,
-    format_jianpu_note_text,
     get_duration_render,
+    score_tempos,
     strip_grace_notes,
 )
+from .drawn_pdf import render_drawn_pdf
 from .lilypond_runner import (
     _fix_adjacent_backward_repeats_in_mxl,
     _fix_omr_artifacts_in_mxl,
     render_lilypond_pdf,
 )
 from .jianpu_runner import (
+    inject_line_breaks_to_ly,
     inject_repeat_barlines_to_ly,
+    inject_volta_brackets_to_ly,
     merge_polyphonic_jianpu_staves,
     render_jianpu_ly,
 )
@@ -133,6 +135,26 @@ def render_midi_from_score(score, midi_path: Path) -> bool:
         return False
 
 
+def render_midi_from_renders(renders: list[dict], midi_path: Path) -> bool:
+    """Export what the editor plays -- its render JSON, one entry per part -- to a MIDI file.
+
+    As it plays: straight through, without taking the repeats.
+    """
+    from music21 import note as m21note, stream, tempo as m21tempo
+
+    score = stream.Score()
+    for index, render in enumerate(renders):
+        part = stream.Part()
+        for mark in render['tempos'] if index == 0 else ():
+            part.insert(mark['start'], m21tempo.MetronomeMark(number=mark['qpm']))
+        score.insert(0, part)
+        for entry in render['notes']:
+            note = m21note.Note(entry['pitch'], quarterLength=entry['length'])
+            note.volume.velocity = entry['intensity']
+            part.insert(entry['start'], note)
+    return render_midi_from_score(score, midi_path)
+
+
 def render_midi_from_musicxml(mxl_path: Path, midi_path: Path) -> bool:
     """Parse a MusicXML (.musicxml/.mxl) file and export it to MIDI.
 
@@ -145,62 +167,6 @@ def render_midi_from_musicxml(mxl_path: Path, midi_path: Path) -> bool:
         log_message(f'解析乐谱失败: {mxl_path.name}，原因: {exc}', logging.WARNING)
         return False
     return render_midi_from_score(score, midi_path)
-
-
-def build_score_from_jianpu_measures(
-    measures: list[list[JianpuNote]],
-    time_signature: str = '4/4',
-    source_score=None,
-):
-    """Reconstruct a music21 Score from extracted jianpu note measures for MIDI export.
-
-    Uses the MIDI pitch stored in each JianpuNote so the exported MIDI exactly
-    matches the notes rendered in the jianpu PDF (monophonic melody from part 0,
-    polyphony collapsed to top note).  Tempo is copied from *source_score* when
-    supplied so the playback speed matches the original score.
-    """
-    from music21 import meter as m21meter, note as m21note, stream as m21stream, tempo as m21tempo
-
-    s = m21stream.Score()
-    p = m21stream.Part()
-    p.append(m21meter.TimeSignature(time_signature))  # type: ignore[attr-defined]
-
-    # Copy the first MetronomeMark from the source score so MIDI tempo matches.
-    if source_score is not None:
-        try:
-            tempos = list(source_score.flatten().getElementsByClass(m21tempo.MetronomeMark))
-            if tempos:
-                p.append(tempos[0])
-        except Exception:
-            pass
-
-    for measure_notes in measures:
-        m = m21stream.Measure()
-        for jn in measure_notes:
-            if jn.is_rest or jn.midi is None:
-                r = m21note.Rest()
-                r.duration.quarterLength = jn.duration
-                m.append(r)
-            else:
-                n = m21note.Note()
-                n.pitch.midi = jn.midi
-                n.duration.quarterLength = jn.duration
-                m.append(n)
-        p.append(m)
-
-    s.append(p)
-    return s
-
-
-def load_score_from_midi(midi_path: Path):
-    """Rebuild a music21 score from a MIDI file."""
-    try:
-        rebuilt_score = converter.parse(str(midi_path))
-        log_message(f'已从 MIDI 重建乐谱: {midi_path.name}')
-        return rebuilt_score
-    except Exception as exc:
-        log_message(f'读取 MIDI 失败: {midi_path.name}，原因: {exc}', logging.WARNING)
-        return None
 
 
 def apply_score_title(score, title: str) -> None:
@@ -269,9 +235,8 @@ def create_pdf(
     measures: list[list[JianpuNote]],
     header_lines: list[str],
     font_name: str,
-    lyrics_lines: Optional[list[str]] = None,
 ) -> None:
-    """Render the jianpu score to a PDF using reportlab, supporting lyrics and multi-page output."""
+    """Render the jianpu score to a PDF using reportlab, over as many pages as it takes."""
     page_width, page_height = A4
     c = canvas.Canvas(str(pdf_path), pagesize=A4)
 
@@ -289,13 +254,10 @@ def create_pdf(
     y = draw_page_header(page_height - 50)
     measures_per_line = choose_measures_per_line(measures)
     measure_width = (page_width - 100) / measures_per_line
-    lyric_index = 0
-    normalized_lyrics = [line for line in (lyrics_lines or []) if line.strip()]
 
     for i in range(0, len(measures), measures_per_line):
         line_measures = measures[i:i + measures_per_line]
-        needed_height = 78 + (28 if lyric_index < len(normalized_lyrics) else 0)
-        if y < 60 + needed_height:
+        if y < 138:
             c.showPage()
             y = draw_page_header(page_height - 50)
 
@@ -303,37 +265,7 @@ def create_pdf(
         for measure in line_measures:
             draw_jianpu_measure(c, x, y, measure, measure_width, font_name)
             x += measure_width
-        y -= 58
-
-        if lyric_index < len(normalized_lyrics):
-            c.setFont(font_name, 9)
-            lyric_line = normalized_lyrics[lyric_index]
-            lyric_index += 1
-            wrapped = textwrap.wrap(lyric_line, width=72) or ['']
-            for idx, wrapped_line in enumerate(wrapped[:2]):
-                prefix = '歌词: ' if idx == 0 else '      '
-                c.drawString(55, y, prefix + wrapped_line)
-                y -= 12
-            y -= 6
-        else:
-            y -= 10
-
-    if lyric_index < len(normalized_lyrics):
-        if y < 140:
-            c.showPage()
-            y = draw_page_header(page_height - 50)
-        c.setFont(font_name, 12)
-        c.drawString(50, y, '剩余歌词参考:')
-        y -= 18
-        c.setFont(font_name, 10)
-        for lyric_line in normalized_lyrics[lyric_index:]:
-            for wrapped_line in textwrap.wrap(lyric_line, width=60) or ['']:
-                if y < 60:
-                    c.showPage()
-                    y = draw_page_header(page_height - 50)
-                    c.setFont(font_name, 10)
-                c.drawString(50, y, wrapped_line)
-                y -= 14
+        y -= 68
 
     c.save()
 
@@ -343,145 +275,74 @@ def escape_lilypond_text(text: str) -> str:
     return text.replace('\\', '\\\\').replace('"', '\\"')
 
 
-def build_lilypond_font_block() -> str:
-    """Build a LilyPond `#(define fonts ...)` block mapping all font families to the detected CJK font."""
-    font_name = resolve_lilypond_font_name()
-    if not font_name:
-        return ''
-
-    escaped_font_name = escape_lilypond_text(font_name)
-    return (
-        '#(define fonts\n'
-        '  (set-global-fonts\n'
-        '   #:music "emmentaler"\n'
-        '   #:brace "emmentaler"\n'
-        f'   #:roman "{escaped_font_name}"\n'
-        f'   #:sans "{escaped_font_name}"\n'
-        f'   #:typewriter "{escaped_font_name}"))\n'
-    )
+_CJK_TEXT_RE = re.compile(r'[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]')
+# set-global-fonts 只在 \\paper 里才起作用。不指定汉字字体时 fontconfig 自己挑，在装有 NotoSerifJP-VF 等
+# 可变字体的机器上会挑中它，LilyPond 嵌不进去，歌词里的字就无声地从 PDF 里消失。宋体随 Windows 提供，简繁假名都有。
+_CJK_LYRIC_FONTS = (
+    '\\paper {\n'
+    '  #(define fonts\n'
+    '    (set-global-fonts\n'
+    '     #:roman "C059,DejaVu Serif,SimSun,NSimSun,Microsoft YaHei,Noto Serif CJK SC"\n'
+    '     #:factor (/ staff-height pt 20)))\n'
+    '}\n'
+)
 
 
-def ensure_lilypond_font_block(text: str) -> str:
-    """Insert the font block after \\version (or at the top) if not already present."""
-    font_block = build_lilypond_font_block()
-    if not font_block or '#(define fonts' in text:
+def ensure_embeddable_cjk_fonts(text: str) -> str:
+    """Name the fonts of CJK lyrics, so that LilyPond does not fall back to one it cannot embed.
+
+    A score without CJK text is returned as it is.
+    """
+    if _CJK_LYRIC_FONTS in text or not _CJK_TEXT_RE.search(text):
         return text
+    return text.replace('\\score {', _CJK_LYRIC_FONTS + '\\score {', 1)
 
-    if text.startswith('\\version'):
-        first_line, separator, remainder = text.partition('\n')
-        return first_line + separator + font_block + remainder
-    return font_block + text
+
+# LilyPond 对过宽的一行既不折行也不缩小，直接印出页边。缩小后仍占原来的高度，谱面不随标题长短移动。
+_FIT_WIDTH = """#(define-markup-command (fit-width layout props arg) (markup?)
+  (let* ((stencil (interpret-markup layout props arg))
+         (width (interval-length (ly:stencil-extent stencil X)))
+         (room (ly:output-def-lookup layout 'line-width)))
+    (if (> width room)
+        (ly:make-stencil (ly:stencil-expr (ly:stencil-scale stencil (/ room width) (/ room width)))
+                         (cons 0 room)
+                         (ly:stencil-extent stencil Y))
+        stencil)))
+"""
 
 
 def build_lilypond_title_markup(title: str, composer: str = '') -> str:
-    """Build a LilyPond \\markup block that displays the title (and optional composer) at the top of the page."""
-    safe_title = escape_lilypond_text(title.strip())
-    if not safe_title:
+    """Build a LilyPond \\markup block with the title and composer, whichever there are, for the top of the page.
+
+    A line wider than the page's text is made smaller until it fits.
+    """
+    title, composer = title.strip(), composer.strip()
+    if not title and not composer:
         return ''
 
     lilypond_font_name = resolve_lilypond_font_name() or 'Sans'
     safe_font_name = escape_lilypond_text(lilypond_font_name)
-    composer_line = ''
-    if composer.strip():
-        safe_composer = escape_lilypond_text(composer.strip())
-        composer_line = f'    \\fill-line {{ "" \\fontsize #1 \\italic "{safe_composer}" }}\n'
+    lines = ''
+    if title:
+        lines += f'    \\fill-line {{ \\fit-width \\fontsize #3 \\bold "{escape_lilypond_text(title)}" }}\n'
+    if composer:
+        lines += f'    \\fill-line {{ "" \\fit-width \\fontsize #1 \\italic "{escape_lilypond_text(composer)}" }}\n'
     return (
+        f'{_FIT_WIDTH}'
         '\\markup {\n'
         f'  \\override #\'(font-name . "{safe_font_name}")\n'
         '  \\column {\n'
-        f'    \\fill-line {{ \\fontsize #3 \\bold "{safe_title}" }}\n'
-        f'{composer_line}'
+        f'{lines}'
         '    \\vspace #1\n'
         '  }\n'
         '}\n'
     )
 
 
-def build_lilypond_lyrics_markup(lyrics_lines: Optional[list[str]]) -> str:
-    """Build a LilyPond \\markup block that displays lyrics below the score."""
-    if not lyrics_lines:
-        return ''
-
-    lilypond_font_name = resolve_lilypond_font_name() or 'Sans'
-    safe_font_name = escape_lilypond_text(lilypond_font_name)
-    body_lines = '\n'.join(
-        f'    \\line {{ "{escape_lilypond_text(line)}" }}' for line in lyrics_lines[:20] if line.strip()
-    )
-    if not body_lines:
-        return ''
-
-    return (
-        '\\markup {\n'
-        f'  \\override #\'(font-name . "{safe_font_name}")\n'
-        '  \\override #\'(baseline-skip . 4.6)\n'
-        '  \\column {\n'
-        '    \\vspace #0.6\n'
-        '    \\line { \\bold "歌词参考" }\n'
-        f'{body_lines}\n'
-        '    \\vspace #1.2\n'
-        '  }\n'
-        '}\n'
-    )
-
-
-def render_lilypond_markup_pdf(
-    output_pdf_path: Path,
-    title: str,
-    measures: list[list[JianpuNote]],
-    header_lines: list[str],
-    temp_dir: Path,
-    lyrics_lines: Optional[list[str]] = None,
-) -> bool:
-    """Generate a jianpu PDF using LilyPond plain-text markup mode; fallback when direct PDF fails."""
-    ly_path = temp_dir / f'{output_pdf_path.stem}.direct.ly'
-    line_texts = [line for line in header_lines if line.strip()]
-    measures_per_line = choose_measures_per_line(measures)
-    for i in range(0, len(measures), measures_per_line):
-        line_measures = measures[i:i + measures_per_line]
-        measure_texts = [' '.join(format_jianpu_note_text(note) for note in measure) for measure in line_measures]
-        line_texts.append(' | '.join(measure_texts) + ' |')
-
-    if lyrics_lines:
-        line_texts.append('')
-        line_texts.append('歌词参考:')
-        line_texts.extend(lyrics_lines[:20])
-
-    markup_lines = '\n'.join(f'      \\line {{ "{escape_lilypond_text(line)}" }}' for line in line_texts)
-    lilypond_font_name = resolve_lilypond_font_name() or 'Courier New'
-    ly_content = f'''\\version "2.24.4"
-{build_lilypond_font_block()}\\paper {{
-  #(set-paper-size "a4")
-  indent = 0
-  print-page-number = ##f
-  top-margin = 18\\mm
-  bottom-margin = 12\\mm
-  left-margin = 12\\mm
-  right-margin = 12\\mm
-}}
-\\header {{
-  tagline = ##f
-}}
-\\markup {{
-  \\override #'(baseline-skip . 8)
-  \\override #'(font-name . "{escape_lilypond_text(lilypond_font_name)}")
-  \\column {{
-    \\fill-line {{ \\fontsize #3 \\bold "{escape_lilypond_text(title)}" }}
-    \\vspace #2.5
-{markup_lines}
-  }}
-}}
-'''
-    try:
-        ly_path.write_text(ly_content, encoding='utf-8')
-        pdf_path = render_lilypond_pdf(ly_path)
-        if pdf_path is not None and pdf_path.exists():
-            if str(pdf_path.resolve()) != str(output_pdf_path.resolve()):
-                shutil.copy(pdf_path, output_pdf_path)
-            log_message(f'已通过 LilyPond 文字版简谱生成 PDF: {output_pdf_path.name}')
-            return True
-    except OSError as exc:
-        log_message(f'LilyPond 文字版简谱生成失败: {exc}', logging.WARNING)
-    return False
+def insert_title_markup(text: str, markup: str) -> str:
+    """Put *markup* (see build_lilypond_title_markup) before the first score of *text*, unless one is there."""
+    before, score, after = text.partition('\\score {')
+    return text if not score or '\\fit-width' in before else before + markup + score + after
 
 
 def _ensure_tagline_suppressed(text: str) -> str:
@@ -518,37 +379,44 @@ def _fix_deprecated_override_syntax(text: str) -> str:
     )
 
 
-def _trailing_score_contexts(text: str, section_end: int) -> str:
-    """Return the sibling contexts jianpu-ly emits after ``END JIANPU STAFF``.
+def _extract_lyric_contexts(text: str, after: int) -> str:
+    """The ``\\new Lyrics { \\lyricsto ... }`` contexts jianpu-ly emits *after*
+    the last JIANPU STAFF marker, ready to be re-inserted into a rebuilt score.
 
-    jianpu-ly 把歌词写成 ``\\new Lyrics = "IX" { \\lyricsto "W" { ... } }``，位置在
-    ``% === END JIANPU STAFF ===`` 标记**之后**、但仍在同一个 ``\\score`` 的
-    ``<< >>`` 里面。sanitize_generated_lilypond_file 重建 score 时只捞
-    BEGIN/END 标记之间的内容，于是这些兄弟 context 被整段丢弃——.jianpu.txt 里的
-    L:/H: 行是对的，jianpu-ly 生成的 .ly 也是对的，唯独重建后的 .ly 没有歌词，
-    所以成品 PDF 从来没显示过歌词（2026-08-15 定位）。
+    The rebuild below keeps only what lies between the first BEGIN and the last
+    END marker, but jianpu-ly writes its lyric contexts after that region and
+    before the ``>>`` closing the score's simultaneous block. They were
+    therefore dropped from every rendered PDF — the ``L:``/``H:`` lines reached
+    the .jianpu.txt and the .ly, and vanished at this step. Measured on the
+    three lyric-carrying files in editor-workspace/: 1, 2 and 1 lyric contexts
+    respectively, every one of them outside the captured span.
 
-    只在这段区域确实含 ``\\new Lyrics`` 时才返回内容：没有歌词的乐谱这里只有空白，
-    返回空串可让重建结果与修复前逐字节一致。
+    A context can span several lines (a hyphenated syllable emits ``--`` on its
+    own line), so this takes the whole segment from the first ``\\new Lyrics``
+    to the closing ``>>`` rather than matching line by line. If that closing
+    delimiter is not where it is expected, nothing is returned: carrying the
+    trailing ``\\header``/MIDI-score text into the rebuilt block would produce a
+    broken file, and losing the lyrics is the lesser failure.
     """
-    tail = text[section_end:]
-    # 第一处独占一行的 >> 即当前 \score 的 << 的闭合处；歌词块在它之前。
-    close = re.search(r'^[ \t]*>>[ \t]*$', tail, flags=re.M)
-    region = tail[:close.start()] if close else ''
-    if '\\new Lyrics' not in region:
+    tail = text[after:]
+    close = tail.find('\n>>')
+    if close < 0:
         return ''
-    return '\n' + region.strip('\n')
+    segment = tail[:close]
+    start = segment.find('\\new Lyrics')
+    if start < 0:
+        return ''
+    return '\n' + segment[start:].strip()
 
 
 def sanitize_generated_lilypond_file(
     ly_path: Path,
     preferred_title: str,
-    lyrics_lines: Optional[list[str]] = None,
     composer: str = '',
 ) -> None:
     """
     Post-process a jianpu-ly .ly file: set title, strip 5-line staves,
-    insert title/lyrics markup, configure fonts, and suppress the tagline.
+    insert title markup, configure CJK fonts, and suppress the tagline.
     """
     if not ly_path.exists():
         return
@@ -563,7 +431,6 @@ def sanitize_generated_lilypond_file(
             composer = _cm.group(1).strip()
 
     title_markup = build_lilypond_title_markup(preferred_title, composer)
-    lyrics_markup = build_lilypond_lyrics_markup(lyrics_lines)
 
     # Convert deprecated #'property syntax to dot notation (LilyPond 2.24+)
     text = _fix_deprecated_override_syntax(text)
@@ -583,13 +450,11 @@ def sanitize_generated_lilypond_file(
                 preamble
                 + '\n\\score {\n<<\n'
                 + jianpu_section
-                + _trailing_score_contexts(text, match.end())
+                + _extract_lyric_contexts(text, match.end())
                 + '\n>>\n\\header{\n  title=""\n  composer=""\n  instrument=""\n  tagline=##f\n}\n\\layout{}\n}\n'
             )
-            extra_markup = title_markup + lyrics_markup
-            if extra_markup and '\\score {' in rebuilt and '\\fill-line { \\fontsize #3 \\bold' not in rebuilt.split('\\score {', 1)[0]:
-                rebuilt = rebuilt.replace('\\score {', extra_markup + '\\score {', 1)
-            ly_path.write_text(_ensure_tagline_suppressed(ensure_lilypond_font_block(rebuilt)), encoding='utf-8')
+            rebuilt = insert_title_markup(rebuilt, title_markup)
+            ly_path.write_text(_ensure_tagline_suppressed(ensure_embeddable_cjk_fonts(rebuilt)), encoding='utf-8')
             return
 
     text = text.replace('WithStaff NextPart', 'NextPart')
@@ -601,10 +466,8 @@ def sanitize_generated_lilypond_file(
         text = text.replace('\\paper {', f'{_header_clear}\n\\paper {{', 1)
     else:
         text = f'{_header_clear}\n' + text
-    extra_markup = title_markup + lyrics_markup
-    if extra_markup and '\\score {' in text and '\\fill-line { \\fontsize #3 \\bold' not in text.split('\\score {', 1)[0]:
-        text = text.replace('\\score {', extra_markup + '\\score {', 1)
-    ly_path.write_text(_ensure_tagline_suppressed(ensure_lilypond_font_block(text)), encoding='utf-8')
+    text = insert_title_markup(text, title_markup)
+    ly_path.write_text(_ensure_tagline_suppressed(ensure_embeddable_cjk_fonts(text)), encoding='utf-8')
 
 
 def copy_generated_pdf(src: Path, output_pdf_path: Path) -> None:
@@ -624,26 +487,28 @@ def render_score_to_jianpu_pdf(
     temp_dir: Path,
     txt_path: Path,
     ly_path: Path,
-    lyrics_lines: Optional[list[str]] = None,
     composer: str = '',
     tempo: int = 0,
-) -> tuple[bool, list[list[int]], dict[int, dict[str, bool]]]:
+) -> tuple[bool, list[list[int]], dict[int, dict[str, bool]], list[dict]]:
     """
     Render a music21 score to jianpu PDF.
-    Tries in order: standard jianpu-ly → strict-timing → reportlab fallback → LilyPond markup fallback.
+    Tries in order: standard jianpu-ly → strict-timing → the editor's drawing
+    printed by headless Edge → reportlab fallback.
 
-    Returns (ok, voice_groups, repeat_barlines) — the latter two are only ever
-    non-empty on the standard jianpu-ly path (the only one that computes them);
-    every fallback path returns empty defaults, since none of them produce
-    multi-voice-aware or repeat-aware output for those to describe. Callers
-    that persist the .jianpu.txt for later editor re-render (P1-4) need these
-    to survive alongside it — see _save_editor_files.
+    Returns (ok, voice_groups, repeat_barlines, volta_brackets) — the last
+    three are only ever non-empty on the standard jianpu-ly path (the only one
+    that computes them) and when the editor's drawing of that same text is
+    printed; every other fallback path returns empty defaults, since none
+    of them produce multi-voice-aware or repeat-aware output for those to
+    describe. Callers that persist the .jianpu.txt for later editor re-render
+    (P1-4) need these to survive alongside it — see _save_editor_files.
     """
     _repeat_barlines: dict = {}
+    _volta_brackets: list[dict] = []
     try:
         _jly_result = build_jianpu_ly_text(score, title, composer=composer, tempo=tempo, _return_groups=True)
-        txt_content, _voice_groups, _repeat_barlines = cast(
-            tuple[str, list[list[int]], dict], _jly_result
+        txt_content, _voice_groups, _repeat_barlines, _volta_brackets = cast(
+            tuple[str, list[list[int]], dict, list], _jly_result
         )
     except Exception as exc:
         _voice_groups = []
@@ -671,14 +536,15 @@ def render_score_to_jianpu_pdf(
 
     if render_jianpu_ly(txt_path, ly_path):
         log_message(f'已生成 jianpu-ly LilyPond 文件: {ly_path.name}')
-        sanitize_generated_lilypond_file(ly_path, title, lyrics_lines, composer=composer)
+        sanitize_generated_lilypond_file(ly_path, title, composer=composer)
         merge_polyphonic_jianpu_staves(ly_path, _voice_groups)
         inject_repeat_barlines_to_ly(ly_path, _repeat_barlines)
+        inject_volta_brackets_to_ly(ly_path, _volta_brackets)
         pdf_path = render_lilypond_pdf(ly_path)
         if pdf_path is not None:
             copy_generated_pdf(pdf_path, output_pdf_path)
             log_message(f'已通过 LilyPond 生成简谱 PDF: {output_pdf_path.name}')
-            return True, _voice_groups, _repeat_barlines
+            return True, _voice_groups, _repeat_barlines, _volta_brackets
         log_message('标准 jianpu-ly 路径失败，尝试严格按拍号重建简谱。', logging.WARNING)
     else:
         log_message('文本版 jianpu-ly 失败，尝试严格按拍号重建简谱。', logging.WARNING)
@@ -688,28 +554,34 @@ def render_score_to_jianpu_pdf(
     txt_path.write_text(strict_txt_content, encoding='utf-8')  # type: ignore[arg-type]
     if render_jianpu_ly(txt_path, ly_path):
         log_message(f'已通过严格拍号重建生成 jianpu-ly 文件: {ly_path.name}')
-        sanitize_generated_lilypond_file(ly_path, title, lyrics_lines, composer=composer)
+        sanitize_generated_lilypond_file(ly_path, title, composer=composer)
         pdf_path = render_lilypond_pdf(ly_path)
         if pdf_path is not None:
             copy_generated_pdf(pdf_path, output_pdf_path)
             log_message(f'已通过 LilyPond 生成简谱 PDF: {output_pdf_path.name}')
-            return True, [], {}
+            return True, [], {}, []
         log_message('MIDI 中转后的严格拍号路径仍失败，切换到备用简谱排版。', logging.WARNING)
     else:
         log_message('MIDI 中转后的严格拍号路径也失败，切换到备用简谱排版。', logging.WARNING)
 
+    # 阶段 V5b：先画标准文本（带反复与声部信息），它画不出再画严格拍号的。画出来的那一份
+    # 同时写回 txt_path：校对文件与 PDF 必须是同一份文本。
+    for text, groups, repeats, voltas in ((txt_content, _voice_groups, _repeat_barlines, _volta_brackets),
+                                          (strict_txt_content, [], {}, [])):
+        if text and render_drawn_pdf(str(text), title, output_pdf_path, temp_dir, repeats, voltas):
+            txt_path.write_text(str(text), encoding='utf-8')
+            log_message(f'LilyPond 未能排版，已按编辑器的排版生成简谱 PDF: {output_pdf_path.name}')
+            return True, groups, repeats, voltas
+
     font_name = register_pdf_font()
     try:
-        create_pdf(output_pdf_path, title, measures, header_lines, font_name, lyrics_lines)
+        create_pdf(output_pdf_path, title, measures, header_lines, font_name)
         log_message(f'已生成备用简谱 PDF: {output_pdf_path.name}')
-        return True, [], {}
+        return True, [], {}, []
     except Exception as exc:
-        log_message(f'图形化简谱回退失败，尝试文字版回退：{exc}', logging.WARNING)
+        log_message(f'备用简谱排版失败：{exc}', logging.WARNING)
 
-    if render_lilypond_markup_pdf(output_pdf_path, title, measures, header_lines, temp_dir, lyrics_lines):
-        return True, [], {}
-
-    return False, [], {}
+    return False, [], {}, []
 
 
 # ── Editor workspace helpers ─────────────────────────────────────────────────
@@ -737,7 +609,7 @@ _EDITOR_HEADER_TEMPLATE = """\
 #    1.       附点四分音符（1.5 拍）
 #    q1.      附点八分音符（0.75 拍）
 #  小节线：    用 | 分隔小节
-#  换行排版：  NextPart（不影响音高，仅控制排版换行）
+#  多声部：    NextPart（另起一个声部，和前面的声部同时演奏；它不是换行）
 #  注意：以 # 开头的行是注释，不影响转换
 # ================================================================
 
@@ -751,12 +623,13 @@ def _build_editor_header(
     title: str,
     voice_groups: Optional[list[list[int]]] = None,
     repeat_barlines: Optional[dict[int, dict[str, bool]]] = None,
+    volta_brackets: Optional[list[dict]] = None,
 ) -> str:
     """Return a #-prefixed instructional header for the editor .jianpu.txt file.
 
-    When *voice_groups* / *repeat_barlines* are given, also appends a single
-    machine-readable ``#__jianpu_meta__:`` line carrying them as JSON (P1-4 in
-    the fix-plan doc). Both are derived from the MusicXML score at conversion
+    When *voice_groups* / *repeat_barlines* / *volta_brackets* are given, also
+    appends a single machine-readable ``#__jianpu_meta__:`` line carrying them
+    as JSON (P1-4 in the fix-plan doc; volta brackets added in 6.2a). Both are derived from the MusicXML score at conversion
     time (build_jianpu_ly_text's _return_groups=True) and have no other source
     once only the .jianpu.txt survives — the editor's own re-render reads this
     line back via parse_jianpu_meta_comment() so a "no-op edit → re-render"
@@ -766,17 +639,23 @@ def _build_editor_header(
     line (not reformatted) keeps it trivial to locate and replace.
     """
     header = _EDITOR_HEADER_TEMPLATE.format(title=title)
-    if voice_groups or repeat_barlines:
+    if voice_groups or repeat_barlines or volta_brackets:
         meta = {
             'voice_groups': voice_groups or [],
             'repeat_barlines': {str(k): v for k, v in (repeat_barlines or {}).items()},
+            # Written unconditionally once anything else is, so a file's meta
+            # line has a stable shape; an older file simply lacks the key and
+            # parse_jianpu_meta_comment defaults it to [].
+            'volta_brackets': list(volta_brackets or []),
         }
         header = header.rstrip('\n') + f'\n{_META_LINE_PREFIX} {json.dumps(meta, separators=(",", ":"))}\n\n'
     return header
 
 
-def parse_jianpu_meta_comment(header_text: str) -> tuple[list[list[int]], dict[int, dict[str, bool]]]:
-    """Recover (voice_groups, repeat_barlines) from an editor .jianpu.txt header.
+def parse_jianpu_meta_comment(
+    header_text: str,
+) -> tuple[list[list[int]], dict[int, dict[str, bool]], list[dict]]:
+    """Recover (voice_groups, repeat_barlines, volta_brackets) from an editor header.
 
     Counterpart to _build_editor_header's meta line. Defensive by design: a
     missing or malformed line (hand-edited file, older file predating P1-4,
@@ -792,10 +671,160 @@ def parse_jianpu_meta_comment(header_text: str) -> tuple[list[list[int]], dict[i
             meta = json.loads(line[len(_META_LINE_PREFIX):].strip())
             voice_groups = [list(g) for g in meta.get('voice_groups', [])]
             repeat_barlines = {int(k): v for k, v in meta.get('repeat_barlines', {}).items()}
-            return voice_groups, repeat_barlines
+            # Files written before volta extraction existed have no such key —
+            # they read back as "no brackets", which is exactly what they are.
+            volta_brackets = [dict(b) for b in meta.get('volta_brackets', [])]
+            return voice_groups, repeat_barlines, volta_brackets
         except (ValueError, TypeError, AttributeError):
-            return [], {}
-    return [], {}
+            return [], {}, []
+    return [], {}, []
+
+
+def parse_meta_line_starts(header_text: str) -> list[int]:
+    """The measures that begin a line in the editor's page view (stage V3b), or [] when none are stored.
+
+    0-based measures of the text, the first line's left out, as
+    with_meta_line_starts() wrote them. Defensive like parse_jianpu_meta_comment().
+    """
+    return _meta_measures(header_text, 'line_starts') or []
+
+
+def parse_meta_page_starts(header_text: str) -> Optional[list[int]]:
+    """Those of the line starts that begin a page after the first (stage V3d).
+
+    [] when all is on one page; None when the file does not say, as one saved
+    before V3d, so that LilyPond turns the pages itself.
+    """
+    return _meta_measures(header_text, 'page_starts')
+
+
+def _meta_measures(header_text: str, key: str) -> Optional[list[int]]:
+    """The measure numbers stored under *key* in the meta line; None when missing or unusable."""
+    for line in header_text.splitlines():
+        if line.strip().startswith(_META_LINE_PREFIX):
+            try:
+                starts = json.loads(line.strip()[len(_META_LINE_PREFIX):])[key]
+                return sorted({i for i in starts if type(i) is int and i > 0})
+            except (ValueError, TypeError, KeyError):
+                return None
+    return None
+
+
+def with_meta_line_starts(header_text: str, line_starts: Optional[list[int]],
+                          page_starts: Optional[list[int]] = None) -> str:
+    """*header_text* with the line and page starts in its meta line replaced.
+
+    None or empty *line_starts* remove both; *page_starts* None (unknown) is
+    not stored, [] (one page) is. Everything else in the line is kept. A header without a meta line gets one;
+    a malformed one (edited by hand) is left as it is.
+    """
+    layout: dict = {'line_starts': line_starts} if line_starts else {}
+    if line_starts and page_starts is not None:
+        layout['page_starts'] = page_starts
+    return _with_meta(header_text, ('line_starts', 'page_starts'), layout)
+
+
+def with_meta_repeats(header_text: str, repeat_barlines: dict[int, dict[str, bool]],
+                      volta_brackets: list[dict]) -> str:
+    """*header_text* with the repeat marks in its meta line replaced (stage 6.2e), as with_meta_line_starts() does.
+
+    A malformed line is replaced: the user has entered these marks, and nothing can read that line.
+    """
+    _, barlines, voltas = parse_jianpu_meta_comment(header_text)
+    if (barlines, voltas) == (repeat_barlines, volta_brackets):
+        return header_text
+    return _with_meta(header_text, ('repeat_barlines', 'volta_brackets'), {
+        'repeat_barlines': {str(k): v for k, v in repeat_barlines.items()}, 'volta_brackets': volta_brackets,
+    }, repair=True)
+
+
+def _with_meta(header_text: str, keys: tuple[str, ...], values: dict, repair: bool = False) -> str:
+    """*header_text* with *keys* of its meta line removed and *values* put in."""
+    lines = header_text.splitlines()
+    for i, line in enumerate(lines):
+        if not line.strip().startswith(_META_LINE_PREFIX):
+            continue
+        try:
+            meta = json.loads(line.strip()[len(_META_LINE_PREFIX):])
+        except ValueError:
+            meta = None
+        if not isinstance(meta, dict):
+            if not repair:
+                return header_text
+            meta = {}
+        stored = {key: meta.pop(key) for key in keys if key in meta}
+        if stored == values:
+            return header_text
+        meta.update(values)
+        if meta:
+            lines[i] = f'{_META_LINE_PREFIX} {json.dumps(meta, separators=(",", ":"))}'
+        else:
+            del lines[i]     # 这一行当初就是为断行加的
+        return '\n'.join(lines) + '\n' if lines else ''
+    if not values:
+        return header_text
+    meta_line = f'{_META_LINE_PREFIX} {json.dumps(values, separators=(",", ":"))}'
+    # 紧跟在 # 块后面，再留一个空行与正文隔开（_split_header 把它算进头部）
+    head = header_text.rstrip()      # 分隔行可能带空格，留着它元数据行就落到正文里去了
+    return f'{head}\n{meta_line}\n\n' if head else f'{meta_line}\n\n'
+
+
+def split_editor_header(text: str) -> tuple[str, str]:
+    """Split the leading ``#`` comment block (+ one blank separator) from the body.
+
+    Only that block is header: a ``#`` that starts a line further down is a sharp.
+    """
+    lines = text.splitlines(keepends=True)
+    i = 0
+    while i < len(lines) and lines[i].lstrip().startswith('#'):
+        i += 1
+    if i < len(lines) and lines[i].strip() == '':
+        i += 1
+    return ''.join(lines[:i]), ''.join(lines[i:])
+
+
+def render_editor_txt_to_pdf(txt_path: Path, work_dir: Path) -> tuple[Optional[Path], Optional[str]]:
+    """Render a .jianpu.txt from editor-workspace/ to a PDF inside *work_dir*.
+
+    Returns ``(pdf, None)`` or ``(None, reason)``. What only the conversion or
+    the editor knew -- staves to merge, recognised repeats, line breaks -- comes
+    from the file's ``#__jianpu_meta__`` line, so every re-render of the file
+    must go through here, or it comes out different from the original.
+    """
+    from ..notation.jianpu import line_start_bars, parse_jianpu_ly_text
+
+    header, body = split_editor_header(txt_path.read_text(encoding='utf-8-sig', errors='replace'))
+    ly = work_dir / f'{txt_path.name.removesuffix(".jianpu.txt")}.ly'
+    if not render_jianpu_ly(txt_path, ly) or not ly.exists():
+        return None, 'jianpu-ly 转换失败'
+    title, composer = (next((ln.strip()[len(key):] for ln in body.splitlines() if ln.strip().startswith(key)), '')
+                       for key in ('title=', 'composer='))
+    sanitize_generated_lilypond_file(ly, title, composer)
+    voice_groups, repeat_barlines, volta_brackets = parse_jianpu_meta_comment(header)
+    merge_polyphonic_jianpu_staves(ly, voice_groups)
+    inject_repeat_barlines_to_ly(ly, repeat_barlines)
+    # 必须排在反复线之后：括号与反复线落在同一套小节标记上，
+    # 而跳跃括号的注入函数假定反复线已经在位（见其 docstring）。
+    inject_volta_brackets_to_ly(ly, volta_brackets)
+    starts = parse_meta_line_starts(header)
+    if starts:       # 没存过断行的文件由 LilyPond 自己断
+        pages = parse_meta_page_starts(header)
+        page_bars: Optional[list[int]] = None
+        try:
+            sections = parse_jianpu_ly_text(body).sections
+            bars = line_start_bars(sections, starts)
+            # 分页点必须都是行首；手改过的元数据对不上时，分页交给 LilyPond。
+            # 合并声部的谱也是：编辑器把每个声部各画一行谱表，PDF 里它们共用一行，页高不同。
+            merged = any(len(group) > 1 for group in voice_groups)
+            if pages is not None and not merged and set(pages) <= set(starts):
+                page_bars = line_start_bars(sections, pages)
+        except ValueError:
+            bars = None      # 解析器比 jianpu-ly 严：断行只是版面，不能因此不出 PDF
+        inject_line_breaks_to_ly(ly, bars or [], page_bars)
+    pdf = render_lilypond_pdf(ly)
+    if pdf is None or not pdf.exists():
+        return None, 'LilyPond 渲染失败'
+    return pdf, None
 
 
 def _build_validation_annotation(errors: list) -> str:
@@ -833,6 +862,7 @@ def _save_editor_files(
     validation_errors: Optional[list] = None,
     voice_groups: Optional[list[list[int]]] = None,
     repeat_barlines: Optional[dict[int, dict[str, bool]]] = None,
+    volta_brackets: Optional[list[dict]] = None,
 ) -> None:
     """Copy the jianpu.txt (prepending a human-readable header) and the original
     source file into *editor_workspace_dir* so the user can later manually edit
@@ -867,7 +897,8 @@ def _save_editor_files(
         dest_txt = editor_workspace_dir / f'{safe_title}.jianpu.txt'
         if txt_path.exists():
             original = txt_path.read_text(encoding='utf-8', errors='ignore')
-            content = _build_editor_header(title, voice_groups, repeat_barlines) + original
+            content = _build_editor_header(
+                title, voice_groups, repeat_barlines, volta_brackets) + original
             if validation_errors:
                 content += _build_validation_annotation(validation_errors)
             dest_txt.write_text(content, encoding='utf-8')
@@ -948,14 +979,7 @@ def generate_jianpu_pdf_from_mxl(
                 composer = _raw_composer
 
         # Extract tempo from score if not pre-supplied.
-        if tempo_bpm <= 0:
-            try:
-                from music21 import tempo as m21tempo
-                _tempos = list(source_score.flatten().getElementsByClass(m21tempo.MetronomeMark))
-                if _tempos:
-                    tempo_bpm = int(round(_tempos[0].number))
-            except Exception:
-                pass
+        tempo_bpm = tempo_bpm or score_tempos(source_score)[0]
 
         # 装饰音只留在 MusicXML 里（存档给移调器、五线谱渲染用），简谱和 MIDI 都不要：
         # - 简谱没有装饰音记法，留着会被当成普通音符排进小节、把后面的音挤出节拍；
@@ -971,10 +995,9 @@ def generate_jianpu_pdf_from_mxl(
 
         # Use the MXL-parsed score directly — preserves exact note durations and pitches
         # 歌词现在由 build_jianpu_ly_text 直接写进 jianpu-ly 文本的 L:/H: 行（见
-        # core/notation/jianpu/primitives.py:build_lyric_lines），不再走这里的
-        # lyrics_lines 参数——那是给已废弃的 \markup 歌词方案用的（见 B10.1）。
+        # core/notation/jianpu/primitives.py:build_lyric_lines）。
         log_message('当前转换链路: 乐谱文件(PDF/JPG/PNG) -> MXL/MusicXML -> 简谱 PDF')
-        result, _voice_groups_out, _repeat_barlines_out = render_score_to_jianpu_pdf(
+        result, _voice_groups_out, _repeat_barlines_out, _volta_brackets_out = render_score_to_jianpu_pdf(
             source_score, title, output_pdf_path, temp_dir, txt_path, ly_path,
             composer=composer, tempo=tempo_bpm,
         )
@@ -983,7 +1006,8 @@ def generate_jianpu_pdf_from_mxl(
         if result and editor_workspace_dir is not None:
             _ws_stem = (preferred_title or output_pdf_path.stem.replace('.jianpu', '') or mxl_path.stem).strip()
             _save_editor_files(_ws_stem, txt_path, source_path, editor_workspace_dir,
-                                voice_groups=_voice_groups_out, repeat_barlines=_repeat_barlines_out)
+                                voice_groups=_voice_groups_out, repeat_barlines=_repeat_barlines_out,
+                                volta_brackets=_volta_brackets_out)
 
         return result
     except Exception as exc:

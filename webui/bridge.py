@@ -29,6 +29,7 @@ from .editor import EditorService
 from .models import ModelsService
 from .notedigger import NoteDiggerService
 from .outputs import OutputsService, ScoresService
+from .print_pdf import print_window_to_pdf
 from .server import FileWhitelist
 from .transpose import TransposeService
 
@@ -69,7 +70,13 @@ class Bridge:
 
     def app_info(self) -> dict:
         from core.config import APP_VERSION
-        return {'version': APP_VERSION}
+        from gui.settings import get_graphical_editor
+        return {'version': APP_VERSION, 'graphical_editor': get_graphical_editor()}
+
+    def settings_set_graphical_editor(self, on: bool) -> None:
+        """Persist the experimental graphical-editor switch of the about page."""
+        from gui.settings import set_graphical_editor
+        set_graphical_editor(on)
 
     # ── i18n ─────────────────────────────────────────────────────────────────
     def i18n_catalog(self) -> dict:
@@ -332,14 +339,40 @@ class Bridge:
     def editor_load_for_pdf(self, pdf_path: str) -> dict:
         return self._editor.load_for_pdf(pdf_path) if self._editor else {'ok': False}
 
-    def editor_save(self, body: str) -> dict:
-        return self._editor.save(body) if self._editor else {'ok': False}
+    def editor_save(self, body: str, line_starts: Optional[list] = None,
+                    page_starts: Optional[list] = None, repeats: Optional[dict] = None) -> dict:
+        return self._editor.save(body, line_starts, page_starts, repeats) if self._editor else {'ok': False}
 
-    def editor_render_preview(self, body: Optional[str] = None) -> dict:
-        return self._editor.render_preview(body) if self._editor else {'ok': False}
+    def editor_render_preview(self, body: Optional[str] = None, line_starts: Optional[list] = None,
+                              page_starts: Optional[list] = None, repeats: Optional[dict] = None) -> dict:
+        if self._editor is None:
+            return {'ok': False}
+        return self._editor.render_preview(body, line_starts, page_starts, repeats)
+
+    def editor_graphical_data(self, body: Optional[str] = None, repeats: Optional[dict] = None) -> dict:
+        return self._editor.graphical_render_data(body, repeats) if self._editor else {'ok': False}
+
+    def editor_apply_doc(self, doc: dict) -> dict:
+        return self._editor.apply_doc(doc) if self._editor else {'ok': False}
+
+    def editor_fragment_text(self, fragment: dict) -> dict:
+        return self._editor.fragment_text(fragment) if self._editor else {'ok': False}
 
     def editor_export_to_output(self) -> dict:
         return self._editor.export_to_output() if self._editor else {'ok': False}
+
+    def editor_export_midi(self, body: str) -> dict:
+        return self._editor.export_midi(body) if self._editor else {'ok': False}
+
+    def editor_export_as_drawn(self, txt_path: str) -> dict:
+        """Print the sheets the editor has drawn of *txt_path* into ``#score-print`` to Output/."""
+        if self._editor is None or self._window is None:
+            return {'ok': False, 'error': 'no service'}
+        window = self._window
+        return self._editor.export_as_drawn(txt_path, lambda dest: print_window_to_pdf(window, dest))
+
+    def editor_create_blank(self, params: dict) -> dict:
+        return self._editor.create_blank(params) if self._editor else {'ok': False}
 
     def editor_pick_open(self) -> dict:
         """Native open dialog for a .jianpu.txt → load it."""

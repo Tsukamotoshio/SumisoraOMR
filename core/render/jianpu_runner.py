@@ -18,6 +18,7 @@ from ..config import (
     LOGGER,
     MAX_JIANPU_LY_SECONDS,
 )
+from ..notation.jianpu.primitives import volta_label
 from ..utils import (
     find_packaged_runtime_dir,
     get_app_base_dir,
@@ -438,8 +439,9 @@ def inject_repeat_barlines_to_ly(
     """Inject \\bar repeat commands into the first Voice block of a LilyPond file.
 
     repeat_info maps measure index → {'start': bool, 'end': bool}.
-    'start' inserts \\bar ".|:" before the measure's first note.
-    'end'   inserts \\bar ":|." after  the measure's last note.
+    'start' inserts \\bar ".|:-|" before the measure's first note.
+    'end'   inserts \\bar ":|." after  the measure's last note; on the score's last
+    measure it takes the place of the final barline, which would override it.
     Adjacent end+start across a barline becomes \\bar ":|.|:".
     Only the first \\new Voice block is modified; LilyPond propagates the
     barline change to the shared staff automatically.
@@ -456,12 +458,17 @@ def inject_repeat_barlines_to_ly(
         LOGGER.warning('inject_repeat_barlines_to_ly failed: %s', exc)
 
 
-def _insert_repeat_bar_commands(content: str, repeat_info: 'dict[int, dict[str, bool]]') -> str:
-    """Locate the first \\new Voice block and insert \\bar commands at measure boundaries."""
+def _first_voice_block_span(content: str) -> 'tuple[int, int] | None':
+    """Return the (start, end) offsets of the body of the first \\new Voice block.
+
+    Shared by both injectors on purpose: repeat barlines and volta brackets are
+    placed against the same bar markers, so they must be looking at the same
+    block — two copies of this search could quietly drift apart.
+    """
     voice_re = re.compile(r'\\new\s+Voice\s*(?:=\s*"[^"]*")?\s*\{')
     m = voice_re.search(content)
     if not m:
-        return content
+        return None
 
     start = m.end()
     depth = 1
@@ -472,8 +479,15 @@ def _insert_repeat_bar_commands(content: str, repeat_info: 'dict[int, dict[str, 
         elif content[pos] == '}':
             depth -= 1
         pos += 1
-    end = pos - 1
+    return start, pos - 1
 
+
+def _insert_repeat_bar_commands(content: str, repeat_info: 'dict[int, dict[str, bool]]') -> str:
+    """Locate the first \\new Voice block and insert \\bar commands at measure boundaries."""
+    span = _first_voice_block_span(content)
+    if span is None:
+        return content
+    start, end = span
     block = content[start:end]
     modified = _inject_barlines_into_voice_block(block, repeat_info)
     return content[:start] + modified + content[end:]
@@ -489,7 +503,7 @@ def _inject_barlines_into_voice_block(block: str, repeat_info: 'dict[int, dict[s
     Therefore:  end_mi  = N - 2  (0-based index of measure that just ended)
                 start_mi = N - 1  (0-based index of measure that's starting)
     """
-    _START = r'\bar ".|:"'
+    _START = r'\bar ".|:-|"'   # 断在行首时，上一行行尾仍印普通小节线
     _END   = r'\bar ":|."'
     _BOTH  = r'\bar ":|.|:"'
 
@@ -513,13 +527,13 @@ def _inject_barlines_into_voice_block(block: str, repeat_info: 'dict[int, dict[s
         elif has_start:
             injections.append((m.end(), f' {_START}'))
 
-    if matches:
-        last_N = max(int(m.group(1)) for m in matches)
-        last_mi = last_N - 1
+    # 反复在最后一小节结束：换掉终止线本身。写在它前面没有用——同一时刻的两条
+    # \bar，后一条覆盖前一条，PDF 上只剩终止线。
+    final_bar = _FINAL_BARLINE_RE.search(block)
+    if matches and final_bar:
+        last_mi = max(int(m.group(1)) for m in matches) - 1
         if repeat_info.get(last_mi, {}).get('end', False):
-            final_m = re.search(r'\|\s*\\bar\s*"\|\."\s*$', block.rstrip())
-            if final_m:
-                injections.append((final_m.start(), f'{_END} '))
+            block = f'{block[:final_bar.start()]}| {_END}{block[final_bar.end():]}'
 
     result = block
     for pos, text in sorted(injections, key=lambda x: x[0], reverse=True):
@@ -529,3 +543,224 @@ def _inject_barlines_into_voice_block(block: str, repeat_info: 'dict[int, dict[s
         result = f'{_START} ' + result
 
     return result
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Volta (1./2. ending) bracket injection — stage 6.2a-2
+# ──────────────────────────────────────────────────────────────────────────────
+
+_BAR_MARKER_RE = re.compile(r'\|\s*%\{\s*bar\s+(\d+)\s*:\s*%\}')
+# 终止线，或曲尾反复换上去的 `:|.`
+_FINAL_BARLINE_RE = re.compile(r'\|\s*\\bar\s*":?\|\."(?=\s*$)')
+
+
+def inject_volta_brackets_to_ly(ly_path: Path, volta_brackets: 'list[dict]') -> None:
+    """Draw volta (1./2. ending) brackets into the first Voice block of a .ly file.
+
+    *volta_brackets* is ``[{'number': '1', 'first': i, 'last': j}, ...]`` with
+    0-based measure indices, as produced by
+    ``core.notation.jianpu.extract._extract_part_volta_brackets``.
+
+    Uses LilyPond's manual ``\\set Score.repeatCommands`` rather than
+    restructuring the music into ``\\repeat volta { } \\alternative { }``. That
+    choice is forced by the data, not taste: OMR reads closing repeat dots and
+    volta brackets far more reliably than the opening ``|:`` that would balance
+    them (see render_midi_from_score), so a bracket with no matching start
+    repeat is the normal shape of a recognised score. ``\\repeat volta`` needs a
+    balanced structure and would reject exactly those scores; a manual bracket
+    only draws what was recognised. The repeat *barlines* are still drawn by
+    inject_repeat_barlines_to_ly, which this is meant to run after.
+
+    Measure indices are placed against jianpu-ly's ``| %{ bar N: %}`` markers,
+    the same convention inject_repeat_barlines_to_ly relies on: marker N sits
+    immediately before 0-based measure ``N - 1``.
+    """
+    if not volta_brackets:
+        return
+    try:
+        content = ly_path.read_text(encoding='utf-8', errors='ignore')
+        result = _insert_volta_commands(content, volta_brackets)
+        if result != content:
+            ly_path.write_text(result, encoding='utf-8')
+            LOGGER.debug('inject_volta_brackets_to_ly: injected %d volta brackets', len(volta_brackets))
+    except Exception as exc:
+        LOGGER.warning('inject_volta_brackets_to_ly failed: %s', exc)
+
+
+def _insert_volta_commands(content: str, volta_brackets: 'list[dict]') -> str:
+    span = _first_voice_block_span(content)
+    if span is None:
+        return content
+    start, end = span
+    block = content[start:end]
+    modified = _inject_voltas_into_voice_block(block, volta_brackets)
+    return content[:start] + modified + content[end:]
+
+
+def _inject_voltas_into_voice_block(block: str, volta_brackets: 'list[dict]') -> str:
+    """Insert one ``\\set Score.repeatCommands`` per affected bar boundary.
+
+    关键在"同一个边界只发一条命令"：第一房结束、第二房开始往往落在同一根小节线
+    上。\\set 是**赋值**，同一时刻连写两条，后一条会覆盖前一条——于是第一房永远
+    关不上。LilyPond 文档给的正确写法是把两件事并进一个列表：
+    ``#'((volta #f) (volta "2."))``，而且关闭必须排在开启之前。
+    """
+    markers = {int(m.group(1)): m for m in _BAR_MARKER_RE.finditer(block)}
+    last_marker = max(markers) if markers else 0
+
+    # 位置 → 这个时刻要做的 repeatCommands 列表项
+    at_pos: 'dict[int, list[str]]' = {}
+    at_head: 'list[str]' = []
+
+    def _add(pos: 'int | None', item: str) -> None:
+        if pos is None:
+            at_head.append(item)
+        else:
+            at_pos.setdefault(pos, []).append(item)
+
+    # 先逐条校验、再排序。反过来的话，排序键会先去比较一个坏条目里的字符串和
+    # 别人的整数，直接抛 TypeError——外层 try 兜住了不会崩，但结果是**一条坏
+    # 数据让整首曲子的括号全部静默消失**。元数据行是 # 注释，用户手改过就可能
+    # 出现这种条目；逐条校验的本意是跳过坏的、保留好的。
+    valid: 'list[tuple[int, int, str]]' = []
+    for bracket in volta_brackets:
+        try:
+            first, last = int(bracket['first']), int(bracket['last'])
+        except (KeyError, TypeError, ValueError):
+            continue
+        label = volta_label(bracket.get('number', ''))
+        if not label or first < 0 or last < first:
+            continue
+        valid.append((first, last, label))
+
+    for first, last, label in sorted(valid):
+
+        # 开：第 first 小节的第一个音符之前
+        if first == 0:
+            start_pos = None
+        elif (first + 1) in markers:
+            start_pos = markers[first + 1].end()
+        else:
+            continue      # 定位不到起点就整个不画——画一个起点错位的括号比不画更糟
+
+        # 关：第 last 小节的最后一个音符之后，即下一小节的标记处
+        if (last + 2) in markers:
+            end_pos: 'int | None' = markers[last + 2].end()
+        elif last + 1 >= last_marker:
+            # 括号落在最后一小节上：它后面没有标记了，关在终止线之前
+            final = _FINAL_BARLINE_RE.search(block.rstrip())
+            end_pos = final.start() if final else len(block.rstrip())
+        else:
+            end_pos = -1  # 定位不到终点：只开不关，LilyPond 会一直画到曲末
+
+        _add(start_pos, f'(volta "{label}")')
+        if end_pos != -1:
+            _add(end_pos, '(volta #f)')
+
+    def _command(items: 'list[str]') -> str:
+        # 关闭排在开启之前（见上面的说明）
+        ordered = sorted(items, key=lambda it: 0 if it == '(volta #f)' else 1)
+        return "\\set Score.repeatCommands = #'(" + ' '.join(ordered) + ')'
+
+    result = block
+    for pos in sorted(at_pos, reverse=True):
+        result = result[:pos] + f' {_command(at_pos[pos])} ' + result[pos:]
+    if at_head:
+        result = f'{_command(at_head)} ' + result
+    return result
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Line and page breaks — stages V3a, V3d
+# ──────────────────────────────────────────────────────────────────────────────
+
+# 音符间距以「常见最短时值」为基准：LilyPond 按可换行的小节线分段，取各段最短起音时值里出现最多的一个
+# （并列取短，不长于 base-shortest-duration；lily/spacing-spanner.cc）。\noBreak 让小节线不可换行，整行并成
+# 一段，行里一个八分音符就让全曲按八分排，自然宽度可大出两成。这里按同一条规则重算，改按小节分段。
+_SHORTEST_BY_MEASURE = r'''
+\override Score.SpacingSpanner.common-shortest-duration =
+#(lambda (spanner)
+   (let ((bars '()) (counts '()) (best #f)
+         (base (ly:grob-property spanner 'base-shortest-duration (ly:make-moment 3/16))))
+     (for-each
+      (lambda (col)
+        (let ((d (ly:grob-property col 'shortest-starter-duration #f))
+              (at (ly:grob-property col 'rhythmic-location #f)))
+          (if (and (pair? at) (ly:moment? d) (ly:moment<? ZERO-MOMENT d) (ly:moment<? d (ly:make-moment 1000)))
+              (let* ((bar (car at)) (seen (assv bar bars)))
+                (cond ((not seen) (set! bars (acons bar d bars)))
+                      ((ly:moment<? d (cdr seen)) (set-cdr! seen d)))))))
+      (let up ((g spanner))              ; the system is the outermost parent
+        (if (ly:grob? (ly:grob-parent g X)) (up (ly:grob-parent g X))
+            (ly:grob-array->list (ly:grob-object g 'columns)))))
+     (for-each
+      (lambda (entry)
+        (let ((seen (assoc (cdr entry) counts)))
+          (if seen (set-cdr! seen (1+ (cdr seen)))
+              (set! counts (acons (cdr entry) 1 counts)))))
+      bars)
+     (for-each
+      (lambda (c)
+        (if (or (not best) (> (cdr c) (cdr best))
+                (and (= (cdr c) (cdr best)) (ly:moment<? (car c) (car best))))
+            (set! best c)))
+      counts)
+     (if (and best (ly:moment<? (car best) base)) (car best) base)))
+'''
+
+
+def inject_line_breaks_to_ly(ly_path: Path, line_starts: 'list[int]',
+                             page_starts: 'list[int] | None' = None) -> bool:
+    """Make the PDF break its lines, and its pages, where the editor's page view does.
+
+    *line_starts* holds the bar numbers, as jianpu-ly's ``%{ bar N: %}``
+    markers count them, that begin a line after the first. Each gets a
+    ``\\break`` and every other marker a ``\\noBreak``, in the first \\new Voice
+    block: LilyPond breaks the lines of all staves together. *page_starts* are
+    those of them that begin a page after the first: these get a
+    ``\\pageBreak`` and the other lines a ``\\noPageBreak``; None leaves the
+    pages to LilyPond. The notes keep the spacing they would have without the
+    ``\\noBreak``s (see _SHORTEST_BY_MEASURE).
+
+    Returns whether the breaks were written. All of them are or none: with
+    ``\\noBreak`` everywhere else, one that cannot be placed would leave a
+    line running off the page. Never raises -- without them the PDF breaks its
+    own lines, as before.
+    """
+    if not line_starts:
+        return False
+    try:
+        content = ly_path.read_text(encoding='utf-8', errors='ignore')
+        span = _first_voice_block_span(content)
+        if span is None:
+            return False
+        start, end = span
+        block = _insert_line_breaks(content[start:end], line_starts, page_starts)
+        if block is None:
+            LOGGER.info('inject_line_breaks_to_ly: some line starts have no bar marker; LilyPond breaks the lines itself')
+            return False
+        ly_path.write_text(content[:start] + _SHORTEST_BY_MEASURE + block + content[end:], encoding='utf-8')
+        return True
+    except Exception as exc:
+        LOGGER.warning('inject_line_breaks_to_ly failed: %s', exc)
+        return False
+
+
+def _insert_line_breaks(block: str, line_starts: 'list[int]',
+                        page_starts: 'list[int] | None' = None) -> 'str | None':
+    """*block* with its line and page breaks fixed, or None when a line start has no marker of its own."""
+    numbers = [int(m.group(1)) for m in _BAR_MARKER_RE.finditer(block)]
+    wanted = set(line_starts)
+    # 不足一小节的百分号反复（`R4{ 1 2 }`）会让同一个编号出现两次；反复截在小节中间时，
+    # 后半截没有标记。两种情况都说不准断在哪里。
+    if len(set(numbers)) != len(numbers) or not wanted <= set(numbers):
+        return None
+
+    def command(bar: int) -> str:
+        if bar not in wanted:
+            return ' \\noBreak '
+        if page_starts is None:
+            return ' \\break '
+        return ' \\pageBreak ' if bar in page_starts else ' \\break \\noPageBreak '
+
+    return _BAR_MARKER_RE.sub(lambda m: m.group(0) + command(int(m.group(1))), block)

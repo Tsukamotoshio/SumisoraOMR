@@ -2,7 +2,7 @@
 
 > Batch-convert Western staff notation (PDF / PNG / JPG) to Jianpu (numbered musical notation) PDFs, with a built-in Jianpu editor and transposer.
 
-[![Version: v0.5.3](https://img.shields.io/badge/Version-v0.5.3-green)]()
+[![Version: v0.6.0](https://img.shields.io/badge/Version-v0.6.0-green)]()
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL%20v3-blue)](LICENSE)
 [![Platform: Windows](https://img.shields.io/badge/Platform-Windows-lightgrey)]()
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-blue)]()
@@ -18,6 +18,8 @@
 - Optional MIDI generation alongside each Jianpu PDF
 - Handles Chinese, Japanese, and other non-ASCII filenames
 - Optional super-resolution upscaling to improve recognition on low-quality scans
+- Triplets, slurs, dynamics, articulations, first/second endings and mid-score meter, key and tempo changes carry over from the staff score into the Jianpu
+- Text editor for corrections, plus an experimental graphical editor that works on the score itself
 
 ---
 
@@ -75,8 +77,31 @@ directory. Click **Transpose** to open the transposer sub-page.
 
 The editor lets you inspect and manually correct `.jianpu.txt` source files.
 The left pane shows the original score image for reference; the right pane
-contains editable Jianpu text. After editing, click **Regenerate PDF** to
-rebuild the output.
+contains editable Jianpu text, with syntax colouring and a check that every
+measure has the right length. Click **Render Preview** to see the result as a
+PDF, then **Export to Output**. **Export MIDI** writes a MIDI file of the
+current text.
+
+### Graphical Jianpu Editor (experimental)
+
+Off by default. Turn it on under **About → Experimental**; it takes effect the
+next time you open a score. The score becomes the main pane and is edited
+directly:
+
+- Click a note, or drag over several, and change pitch, length, accidentals and
+  octave from the keyboard. Press `Shift+N` to enter notes, `?` for all shortcuts.
+- Right-click for a menu. Press `D` for the palette of dynamics, hairpins, slurs,
+  triplets, articulations, repeats and endings.
+- Type lyrics under the notes with `Ctrl+L`.
+- Click the title, key, meter or tempo to change it, or change meter, key and
+  tempo from any measure on.
+- Play from the selected note, with adjustable speed, looping and a metronome.
+- The page view lays the score out on A4 pages; the PDF breaks its lines and
+  pages in the same places.
+
+The text stays available in the bar below and follows every edit. The first
+graphical edit rewrites the file's text in a standard layout; if that would drop
+comments or your own line breaks, the app asks first.
 
 ### Transposer
 
@@ -114,6 +139,9 @@ staff-notation PDF.
   | `waifu2x-ncnn-vulkan/` *(optional)* | waifu2x SR binary |
   | `realesrgan-runtime/` *(optional)* | Real-ESRGAN binary and models |
 
+- Git submodules, which include the graphical editor's renderer:
+  `git submodule update --init`
+
 **Install dependencies**
 
 ```bash
@@ -149,9 +177,10 @@ THIRD_PARTY_NOTICES.md   # Third-party component licenses
 
 - **Recognition accuracy** depends heavily on scan quality. Blurry or complex scores may produce wrong or missing notes.
 - **Polyphony** — up to 4 independent voices are rendered as separate staves in both Jianpu and staff previews; very dense chords or more than 4 simultaneous voices may lose some notes.
-- **No lyrics** — only note data is exported.
+- **Lyrics** are carried over only when the OMR engine reads them (Audiveris, which Auto mode uses for PDFs exported from notation software); Homr does not recognise lyrics. They can be typed in the graphical editor.
 - **Processing speed** — Recognizing a single score can take several minutes; multi-page PDFs take longer.
-- **Edge cases** — uncommon time signatures or mid-piece key changes may yield inaccurate results.
+- **Edge cases** — uncommon time signatures may yield inaccurate results. Grace notes, tremolo and D.C./Segno/Fine marks are not converted to Jianpu.
+- **Repeats in MIDI** — exported MIDI from the editor plays straight through without expanding repeats.
 
 ---
 

@@ -146,6 +146,8 @@
               <button class="chipbtn" id="jp-selall" title="全选/全不选" data-i18n-title="w.list.selall_tip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M5 12l4 4 10-10" stroke-linecap="round" stroke-linejoin="round"/></svg><span data-i18n="w.list.selall">全选</span></button>
               <button class="chipbtn" id="jp-export" title="导出勾选到文件夹" data-i18n-title="w.jp.export_tip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 15V3M7 8l5-5 5 5M5 21h14" stroke-linecap="round" stroke-linejoin="round"/></svg><span data-i18n="w.list.export">导出</span></button>
               <button class="chipbtn danger" id="jp-delete" title="删除勾选（含 MIDI 与编辑文本）" data-i18n-title="w.jp.delete_tip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M5 7h14M9 7V5h6v2M7 7l1 13h8l1-13" stroke-linecap="round" stroke-linejoin="round"/></svg><span data-i18n="w.list.delete">删除</span></button>
+              <span class="hsep"></span>
+              <button class="chipbtn accent" id="jp-new" title="新建空白简谱" data-i18n-title="w.jp.new_tip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 5v14M5 12h14" stroke-linecap="round"/></svg><span data-i18n="w.jp.new">新建简谱</span></button>
             </div>
           </div>
           <ul class="filelist" id="jp-files"><li class="empty" data-i18n="w.jp.empty">Output/ 中还没有简谱 PDF</li></ul>
@@ -402,13 +404,129 @@
 
       <!-- ════ 简谱编辑页（从简谱预览进入） ════ -->
       <div class="content editor hidden" id="page-editor">
-        <section class="card preview" aria-label="参考与预览">
+        <section class="card preview edmain" aria-label="简谱编辑">
+          <header>
+            <button class="chipbtn" id="ed-back"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M15 6l-6 6 6 6" stroke-linecap="round" stroke-linejoin="round"/></svg><span data-i18n="w.tp.back">返回</span></button>
+            <h2 data-i18n="w.ed.title">简谱编辑</h2>
+            <span class="count" id="ed-name"></span>
+            <span class="dirty-dot hidden" id="ed-dirty" title="未保存" data-i18n-title="w.ed.dirty"></span>
+            <button class="chipbtn" id="ed-side-toggle" aria-pressed="true" title="显示/隐藏参考侧栏" data-i18n-title="w.ed.side_toggle_tip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M15 5v14"/></svg><span data-i18n="w.ed.side_toggle">参考侧栏</span></button>
+          </header>
+          <div class="toolrow">
+            <button class="chipbtn" id="ed-open"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span data-i18n="w.ed.open">打开</span></button>
+            <button class="chipbtn" id="ed-save" title="保存 (Ctrl+S)" data-i18n-title="w.ed.save_tip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M5 5h11l3 3v11H5z M8 5v5h7V5 M8 20v-6h8v6" stroke-linejoin="round"/></svg><span data-i18n="w.ed.save">保存</span></button>
+            <button class="chipbtn accent" id="ed-render" title="" data-i18n-title="w.ed.render_tip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M20 11a8 8 0 1 0-2.3 6.3M20 5v6h-6" stroke-linecap="round" stroke-linejoin="round"/></svg><span data-i18n="w.ed.render">渲染预览</span></button>
+            <button class="chipbtn" id="ed-export" title="" data-i18n-title="w.ed.export_tip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 15V3M7 8l5-5 5 5M5 21h14" stroke-linecap="round" stroke-linejoin="round"/></svg><span data-i18n="w.ed.export">导出到输出</span></button>
+            <button class="chipbtn" id="ed-export-midi" title="" data-i18n-title="w.ed.export_midi_tip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="7" cy="18" r="2.5"/><circle cx="17" cy="16" r="2.5"/><path d="M9.5 18V6l10-2v12" stroke-linejoin="round"/></svg><span data-i18n="w.ed.export_midi">导出 MIDI</span></button>
+          </div>
+          <div class="stage" id="ed-gr-stage">
+            <div class="placeholder"><span id="ed-gr-ph" data-i18n="w.ed.empty">从「简谱预览」页对某个文件点「编辑」进入，或点上方「打开」选择 .jianpu.txt</span></div>
+            <div class="grtoolbar hidden" id="ed-gr-toolbar">
+              <div class="grtransport" id="ed-gr-transport">
+                <button class="pvbtn" id="ed-gr-play" title="播放" data-i18n-title="w.ed.play" disabled><svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg></button>
+                <button class="pvbtn" id="ed-gr-stop" title="停止" data-i18n-title="w.ed.stop" disabled><svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="1.5"/></svg></button>
+                <button class="pvbtn" id="ed-gr-playopts" popovertarget="ed-playpop" title="播放选项：速度、循环、节拍器" data-i18n-title="w.ed.playopts"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M4 8h8M18 8h2M4 16h2M12 16h8"/><circle cx="15" cy="8" r="2.5"/><circle cx="9" cy="16" r="2.5"/></svg></button>
+                <span class="lbl num" id="ed-gr-time">0:00 / 0:00</span>
+                <span class="lbl inputmode hidden" id="ed-gr-mode"></span>
+              </div>
+              <div class="grtools">
+                <button class="pvbtn wide" id="ed-gr-hdr" title="标题、作曲、速度" data-i18n-title="w.ed.header_tip"><span data-i18n="w.ed.header_btn">表头</span></button>
+                <div class="grjump" title="跳到小节" data-i18n-title="w.ed.goto_measure">
+                  <span class="lbl" data-i18n="w.ed.goto_short">小节</span>
+                  <input type="number" id="ed-gr-goto" class="textinput tiny" min="1" step="1">
+                </div>
+                <button class="pvbtn wide" id="ed-gr-marks" aria-pressed="false" title="记号调色板（选中音符后按 D）" data-i18n-title="w.ed.pal_btn"><span data-i18n="w.ed.pal_short">记号</span></button>
+                <button class="pvbtn wide" id="ed-gr-page" aria-pressed="false" title="页面视图：按 PDF 的行宽排版，整页缩放到面板宽度" data-i18n-title="w.ed.page_tip"><span data-i18n="w.ed.page_btn">页面</span></button>
+                <div class="grzoom btngroup">
+                  <button class="pvbtn" id="ed-gr-zoomout" title="缩小谱面" data-i18n-title="w.ed.gr_zoomout"><svg viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.7" fill="none"><path d="M6 12h12" stroke-linecap="round"/></svg></button>
+                  <button class="pvbtn wide" id="ed-gr-zoomreset" title="恢复原始大小" data-i18n-title="w.ed.gr_zoomreset"><span id="ed-gr-zoomlabel">100%</span></button>
+                  <button class="pvbtn" id="ed-gr-zoomin" title="放大谱面" data-i18n-title="w.ed.gr_zoomin"><svg viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.7" fill="none"><path d="M12 6v12M6 12h12" stroke-linecap="round"/></svg></button>
+                </div>
+              </div>
+            </div>
+            <div class="grmain">
+              <aside class="palette hidden" id="ed-palette" aria-label="记号"></aside>
+              <div class="graphical-container" id="ed-gr-container"></div>
+            </div>
+            <div class="keypop hdrpop hidden" id="ed-hdrpop">
+              <div class="field">
+                <span class="lbl" data-i18n="w.ed.hdr_title">标题</span>
+                <input type="text" id="ed-hdr-title" class="textinput" maxlength="80">
+              </div>
+              <div class="field">
+                <span class="lbl" data-i18n="w.ed.hdr_composer">作曲</span>
+                <input type="text" id="ed-hdr-composer" class="textinput" maxlength="80">
+              </div>
+              <div class="field narrow">
+                <span class="lbl" data-i18n="w.ed.hdr_tempo">速度</span>
+                <input type="number" id="ed-hdr-tempo" class="textinput" min="1" max="999" step="1">
+              </div>
+            </div>
+            <form class="keypop hdrpop hidden" id="ed-changepop" tabindex="-1" novalidate>
+              <span class="lbl" id="ed-changepop-from"></span>
+              <div class="field">
+                <span class="lbl" data-i18n="w.ns.field_timesig">拍号</span>
+                <div class="row">
+                  <input type="number" id="ed-changepop-num" class="textinput tiny" min="1" max="32" step="1" required>
+                  <span class="slash">/</span>
+                  <div class="selectwrap"><select id="ed-changepop-den"></select></div>
+                </div>
+              </div>
+              <div class="field">
+                <span class="lbl" data-i18n="w.ed.change_key">调号</span>
+                <div class="row">
+                  <div class="selectwrap"><select id="ed-changepop-mode">
+                    <option value="1" data-i18n="w.ns.key_major">大调（1=X）</option>
+                    <option value="6" data-i18n="w.ns.key_minor">小调（6=X）</option>
+                  </select></div>
+                  <div class="selectwrap"><select id="ed-changepop-tonic"></select></div>
+                </div>
+              </div>
+              <div class="field narrow">
+                <span class="lbl" data-i18n="w.ed.hdr_tempo">速度</span>
+                <input type="number" id="ed-changepop-qpm" class="textinput" min="1" max="999" step="1">
+              </div>
+              <div class="row">
+                <button type="submit" class="primary" data-i18n="w.ed.change_ok">确定</button>
+                <button type="button" class="ghost" id="ed-changepop-remove" data-i18n="w.ed.change_remove">去掉这里的变化</button>
+              </div>
+            </form>
+            <div class="playpop" id="ed-playpop" popover>
+              <label><span data-i18n="w.ed.play_rate">速度</span>
+                <select id="ed-play-rate" class="textinput">
+                  <option value="0.5">50%</option><option value="0.6">60%</option><option value="0.7">70%</option><option value="0.8">80%</option><option value="0.9">90%</option>
+                  <option value="1" selected>100%</option><option value="1.25">125%</option><option value="1.5">150%</option>
+                </select></label>
+              <label title="选中几个音时循环它们，否则循环全曲" data-i18n-title="w.ed.play_loop_tip"><span data-i18n="w.ed.play_loop">循环</span><input type="checkbox" id="ed-play-loop"></label>
+              <label><span data-i18n="w.ed.play_metronome">节拍器</span><input type="checkbox" id="ed-play-metronome"></label>
+            </div>
+            <div class="lyricbox hidden" id="ed-lyric">
+              <span class="lbl" id="ed-lyric-verse"></span>
+              <input type="text" id="ed-lyric-text" spellcheck="false" autocomplete="off" aria-label="歌词">
+            </div>
+            <div class="keypop hidden" id="ed-keypop">
+              <div class="selectwrap"><select id="ed-keypop-mode">
+                <option value="major" data-i18n="w.ns.key_major">大调（1=X）</option>
+                <option value="minor" data-i18n="w.ns.key_minor">小调（6=X）</option>
+              </select></div>
+              <div class="selectwrap"><select id="ed-keypop-tonic"></select></div>
+            </div>
+            <div class="keypop hidden" id="ed-timepop">
+              <input type="number" id="ed-timepop-num" class="textinput tiny" min="1" max="32" step="1">
+              <span class="slash">/</span>
+              <div class="selectwrap"><select id="ed-timepop-den"></select></div>
+            </div>
+          </div>
+        </section>
+
+        <section class="card preview edside" id="ed-side" aria-label="参考与预览">
           <header>
             <div class="btngroup tabgroup">
               <button class="pvbtn tab" id="ed-tab-ref" aria-selected="true" data-i18n="w.ed.ref_tab">参考图</button>
               <button class="pvbtn tab" id="ed-tab-pv" aria-selected="false" data-i18n="w.ed.preview_tab">简谱预览</button>
             </div>
             <span class="count" id="ed-left-name"></span>
+            <button class="pvbtn drawer-close" id="ed-side-close" title="关闭" data-i18n-title="w.ed.side_close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 6l12 12M18 6L6 18" stroke-linecap="round"/></svg></button>
           </header>
           <div class="stage pdfstage" id="ed-ref-stage">
             <div class="placeholder"><span id="ed-ref-ph" data-i18n="w.ed.no_source">未找到参考图（原始乐谱图像）</span></div>
@@ -419,7 +537,7 @@
             <div class="placeholder"><span id="ed-pv-ph" data-i18n="w.ed.no_preview_yet">点「渲染预览」查看当前文本的排版效果</span></div>
             <div class="a4frame"><canvas id="ed-pv-canvas" class="hidden"></canvas></div>
           </div>
-          <div class="previewbar">
+          <div class="previewbar hidden" id="ed-pv-bar">
             <span class="lbl num" id="ed-pv-pageinfo"></span>
             <div class="btngroup">
               <button class="pvbtn" id="ed-pv-prev" title="上一页" data-i18n-title="w.pv.prev"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M15 6l-6 6 6 6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
@@ -433,24 +551,20 @@
           </div>
         </section>
 
-        <section class="card" aria-label="简谱文本编辑">
-          <header>
-            <button class="chipbtn" id="ed-back"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M15 6l-6 6 6 6" stroke-linecap="round" stroke-linejoin="round"/></svg><span data-i18n="w.tp.back">返回</span></button>
-            <h2 data-i18n="w.ed.title">简谱编辑</h2>
-            <span class="count" id="ed-name"></span>
-            <span class="dirty-dot hidden" id="ed-dirty" title="未保存" data-i18n-title="w.ed.dirty"></span>
+        <section class="card edtext collapsed" id="ed-textbar" aria-label="简谱文本编辑">
+          <header class="edtext-head">
+            <button class="chipbtn" id="ed-text-toggle" aria-expanded="false" title="展开/收起文本栏" data-i18n-title="w.ed.text_toggle_tip"><svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 9l6 6 6-6" stroke-linecap="round" stroke-linejoin="round"/></svg><span data-i18n="w.ed.text_bar">简谱文本</span></button>
+            <span class="ed-selinfo num" id="ed-selinfo" role="status"></span>
+            <button class="chipbtn" id="ed-keys" title="键盘快捷键（?）" data-i18n-title="w.ed.key.tip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="6" width="18" height="12" rx="2"/><path d="M7 10h.01M11 10h.01M15 10h.01M8 14h8" stroke-linecap="round"/></svg><span data-i18n="w.ed.key.btn">快捷键</span></button>
+            <button class="chipbtn" id="ed-symbols" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="9"/><path d="M12 16v-4M12 8h.01" stroke-linecap="round"/></svg><span data-i18n="w.ed.symbols">符号参考</span></button>
           </header>
-          <div class="toolrow">
-            <button class="chipbtn" id="ed-open"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span data-i18n="w.ed.open">打开</span></button>
-            <button class="chipbtn" id="ed-save" title="保存 (Ctrl+S)" data-i18n-title="w.ed.save_tip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M5 5h11l3 3v11H5z M8 5v5h7V5 M8 20v-6h8v6" stroke-linejoin="round"/></svg><span data-i18n="w.ed.save">保存</span></button>
-            <button class="chipbtn accent" id="ed-render" title="" data-i18n-title="w.ed.render_tip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M20 11a8 8 0 1 0-2.3 6.3M20 5v6h-6" stroke-linecap="round" stroke-linejoin="round"/></svg><span data-i18n="w.ed.render">渲染预览</span></button>
-            <button class="chipbtn" id="ed-export" title="" data-i18n-title="w.ed.export_tip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 15V3M7 8l5-5 5 5M5 21h14" stroke-linecap="round" stroke-linejoin="round"/></svg><span data-i18n="w.ed.export">导出到输出</span></button>
-            <button class="chipbtn" id="ed-symbols"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="9"/><path d="M12 16v-4M12 8h.01" stroke-linecap="round"/></svg><span data-i18n="w.ed.symbols">符号参考</span></button>
-          </div>
           <div class="ed-body">
             <div class="ed-editor" id="ed-editor-wrap">
               <div class="ed-gutter" id="ed-gutter"></div>
-              <textarea id="ed-text" class="ed-text" spellcheck="false" wrap="off" disabled></textarea>
+              <div class="ed-text-wrap">
+                <pre class="ed-highlight" id="ed-highlight" aria-hidden="true"></pre>
+                <textarea id="ed-text" class="ed-text" spellcheck="false" wrap="off" disabled></textarea>
+              </div>
             </div>
             <aside class="ed-symbols hidden" id="ed-symbols-panel"></aside>
           </div>
@@ -476,6 +590,10 @@
             <div class="about-row"><span class="lbl" data-i18n="w.about.author">作者</span><span>Tsukamotoshio</span></div>
             <div class="about-row"><span class="lbl" data-i18n="w.about.homepage">项目主页</span>
               <a href="#" id="about-github">github.com/Tsukamotoshio/SumisoraOMR</a></div>
+            <div class="rule"></div>
+            <span class="lbl" data-i18n="w.about.experimental">实验性功能</span>
+            <label class="checkrow"><input type="checkbox" id="about-graphical"><span data-i18n="w.about.graphical">图形简谱编辑器</span></label>
+            <p class="muted small" style="margin:0" data-i18n="w.about.graphical_hint">直接在谱面上改音符、记号和歌词。关闭时使用文本编辑器。重新打开简谱后生效。</p>
             <div class="rule"></div>
             <span class="lbl" data-i18n="w.about.license">开源许可证 (AGPL-3.0)</span>
             <pre class="license" data-i18n="w.about.license_text">GNU Affero General Public License v3.0
@@ -553,6 +671,97 @@ https://www.gnu.org/licenses/agpl-3.0.html</pre>
       <button class="ghost" id="model-cancel" data-i18n="w.conv.cancel">取消</button>
       <button class="primary hidden" id="model-retry" data-i18n="w.model.retry">重试</button>
     </div>
+  </div>
+</div>
+
+<!-- ── 新建空白简谱向导（B8.4 轻量版） ── -->
+<div class="scrim hidden" id="newscore-overlay">
+  <div class="sheet newscore-sheet">
+    <div class="prog-titlerow">
+      <h3 data-i18n="w.ns.title">新建简谱</h3>
+      <button class="iconbtn" id="ns-close" aria-label="关闭" title="关闭" data-i18n-title="w.result.close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M7 7l10 10M17 7L7 17" stroke-linecap="round"/></svg></button>
+    </div>
+    <div class="newscore-grid">
+      <div class="field span2">
+        <span class="lbl" data-i18n="w.ns.field_title">标题</span>
+        <input type="text" id="ns-title" class="textinput" maxlength="80">
+      </div>
+      <div class="field span2">
+        <span class="lbl" data-i18n="w.ns.field_composer">作曲（可留空）</span>
+        <input type="text" id="ns-composer" class="textinput" maxlength="80">
+      </div>
+      <div class="field">
+        <span class="lbl" data-i18n="w.ns.field_key_mode">调式</span>
+        <div class="selectwrap"><select id="ns-key-mode">
+          <option value="major" selected data-i18n="w.ns.key_major">大调（1=X）</option>
+          <option value="minor" data-i18n="w.ns.key_minor">小调（6=X）</option>
+        </select></div>
+      </div>
+      <div class="field">
+        <span class="lbl" data-i18n="w.ns.field_tonic">主音</span>
+        <div class="selectwrap"><select id="ns-tonic"></select></div>
+      </div>
+      <div class="field">
+        <span class="lbl" data-i18n="w.ns.field_timesig">拍号</span>
+        <div class="timesigrow">
+          <input type="number" id="ns-time-num" class="textinput num" min="1" max="32" value="4">
+          <span class="timesig-sep">/</span>
+          <div class="selectwrap"><select id="ns-time-den">
+            <option value="2">2</option>
+            <option value="4" selected>4</option>
+            <option value="8">8</option>
+            <option value="16">16</option>
+          </select></div>
+        </div>
+      </div>
+      <div class="field">
+        <span class="lbl" data-i18n="w.ns.field_tempo">速度（每分钟拍数）</span>
+        <input type="number" id="ns-tempo" class="textinput num" min="1" max="400" value="120">
+      </div>
+      <div class="field span2">
+        <span class="lbl" data-i18n="w.ns.field_anacrusis">弱起（可选）</span>
+        <div class="selectwrap"><select id="ns-anacrusis">
+          <option value="" selected data-i18n="w.ns.anacrusis_none">无弱起</option>
+          <option value="16" data-i18n="w.ns.anacrusis_16">十六分音符（1/4 拍）</option>
+          <option value="16." data-i18n="w.ns.anacrusis_16d">附点十六分音符（3/8 拍）</option>
+          <option value="8" data-i18n="w.ns.anacrusis_8">八分音符（1/2 拍）</option>
+          <option value="8." data-i18n="w.ns.anacrusis_8d">附点八分音符（3/4 拍）</option>
+          <option value="4" data-i18n="w.ns.anacrusis_4">四分音符（1 拍）</option>
+          <option value="4." data-i18n="w.ns.anacrusis_4d">附点四分音符（1.5 拍）</option>
+          <option value="2" data-i18n="w.ns.anacrusis_2">二分音符（2 拍）</option>
+          <option value="2." data-i18n="w.ns.anacrusis_2d">附点二分音符（3 拍）</option>
+          <option value="1" data-i18n="w.ns.anacrusis_1">全音符（4 拍）</option>
+          <option value="1." data-i18n="w.ns.anacrusis_1d">附点全音符（6 拍）</option>
+        </select></div>
+      </div>
+      <div class="field">
+        <span class="lbl" data-i18n="w.ns.field_measures">初始小节数</span>
+        <input type="number" id="ns-measures" class="textinput num" min="1" max="200" value="16">
+      </div>
+      <div class="field">
+        <span class="lbl" data-i18n="w.ns.field_voices">声部数</span>
+        <input type="number" id="ns-voices" class="textinput num" min="1" max="8" value="1">
+      </div>
+    </div>
+    <div class="msg err hidden" id="ns-error"></div>
+    <div class="btnrow">
+      <button class="ghost" id="ns-cancel" data-i18n="w.conv.cancel">取消</button>
+      <button class="primary" id="ns-create" data-i18n="w.ns.create">创建</button>
+    </div>
+  </div>
+</div>
+
+<!-- ── 谱面右键菜单 ── -->
+<div class="menu hidden" id="ed-menu" role="menu" aria-label="谱面操作" tabindex="-1"></div>
+
+<!-- ── 谱面快捷键浮层 ── -->
+<div class="scrim hidden" id="ed-keys-overlay">
+  <div class="sheet nd-help-sheet" role="dialog" aria-modal="true" aria-labelledby="ed-keys-title">
+    <div class="prog-titlerow">
+      <h3 id="ed-keys-title" data-i18n="w.ed.key.title">谱面快捷键</h3>
+      <button class="iconbtn" id="ed-keys-close" aria-label="关闭" title="关闭" data-i18n-title="w.result.close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M7 7l10 10M17 7L7 17" stroke-linecap="round"/></svg></button>
+    </div>
+    <div class="nd-help-body" id="ed-keys-body" tabindex="0"></div>
   </div>
 </div>
 

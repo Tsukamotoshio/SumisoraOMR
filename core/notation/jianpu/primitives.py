@@ -1,15 +1,16 @@
 # core/notation/jianpu/primitives.py — Note/duration primitives for Jianpu conversion.
 
-import logging as _logging
+import re
+from typing import Optional
 
-from music21 import chord as m21chord, note as m21note
+from music21 import chord as m21chord, note as m21note, pitch as m21pitch
 
 from ...config import (
     ALLOWED_JIANPU_DURATIONS,
     ENABLE_LYRICS_OUTPUT,
+    JianpuDoc,
     JianpuNote,
 )
-from ...utils import log_message as _log_message
 
 # ── Movable-Do (首调唱名法) semitone → jianpu numeral tables ─────────────────
 # Diatonic intervals from the reference tonic (0=do, 2=re, 4=mi, …)
@@ -24,6 +25,20 @@ _CHROMATIC_FLAT: dict[int, tuple[str, str]] = {
 # Keys whose accidentals lean towards flats (pitch-class of the tonic, 0-based)
 # F=5, Bb=10, Eb=3, Ab=8, Db=1, Gb=6, Cb=11
 _FLAT_KEY_SEMITONES: frozenset = frozenset({1, 3, 5, 6, 8, 10, 11})
+
+# Reverse of _DIATONIC_SEMITONES (jianpu numeral -> natural semitone offset
+# from tonic) — used by jianpu_note_to_midi() to invert note_to_jianpu().
+# Sharp/flat aren't looked up from _CHROMATIC_SHARP/_CHROMATIC_FLAT: those
+# tables only list the *canonical* spelling note_to_jianpu() itself would
+# choose for each chromatic pitch class (e.g. it always emits '#4', never
+# '#3', which is enharmonically the same pitch as natural '4'). A token
+# parsed from real text isn't limited to those canonical spellings — '#3'
+# ("sharp mi") and '#7' ("sharp ti") are syntactically valid jianpu-ly notes
+# that simply aren't reachable outputs of this project's own encoder — so
+# the reverse direction instead computes sharp/flat arithmetically
+# (±1 semitone from the natural degree), which is correct for every
+# accidental/digit combination, not just the ones note_to_jianpu() emits.
+_DIATONIC_TO_SEMITONE: dict[str, int] = {v: k for k, v in _DIATONIC_SEMITONES.items()}
 
 
 def _relative_major_tonic(tonic):
@@ -50,6 +65,25 @@ def _format_key_header(tonic, mode: str) -> str:
     """
     name = tonic.name.replace('-', 'b')
     return f"{'6' if mode == 'minor' else '1'}={name}"
+
+
+def key_header_tonic_semitone(key_header: str) -> int:
+    """Invert _format_key_header(): a jianpu-ly key header -> relative-major pitch-class.
+
+    Accepts the '1=X' (major) / '6=X' (minor) headers this module produces.
+    Minor headers are reduced to their relative major exactly like
+    _tonic_result() does, so the result is directly usable as the
+    key_tonic_semitone argument to note_to_jianpu() / jianpu_note_to_midi().
+    """
+    degree, _, name = key_header.partition('=')
+    name = name.strip()
+    # _format_key_header() writes flats as 'b' (tonic.name.replace('-', 'b'));
+    # music21 Pitch names spell flat with '-', so undo that substitution.
+    m21_name = name[0] + name[1:].replace('b', '-') if len(name) > 1 else name
+    tonic = m21pitch.Pitch(m21_name)
+    if degree.strip() == '6':
+        tonic = _relative_major_tonic(tonic)
+    return tonic.pitchClass
 
 
 def _first_part(score):
@@ -192,6 +226,96 @@ def get_duration_render(duration: float, dots: int) -> tuple[int, int, int]:
 
 
 _CJK_RANGE = range(0x3400, 0xa700)
+_OPEN_QUOTES = '\u2018\u201c\u300a'
+
+
+def lyric_target_notes(measures: 'list[list[JianpuNote]]') -> 'list[JianpuNote]':
+    """The notes that consume one token of a lyric stream, in order.
+
+    Both halves of the lyric round trip go through here — the writer
+    (``build_lyric_lines``) and the editor's reader
+    (``parser._apply_lyric_line``) — because the two must agree exactly or a
+    file stops surviving an open-and-save.
+
+    Three kinds of note are skipped, all by LilyPond's rules, not ours:
+
+    * **Rests.** jianpu-ly puts short rests in a temporary voice precisely so
+      lyrics miss them (its ``use_rest_hack``); ``\\lyricsto`` gives a rest no
+      syllable either way.
+    * **Continuation dashes** (``symbol='-'``). jianpu-ly renders a dash as a
+      transparent tie — its own comment at ``jianpu-ly.py`` reads "For
+      attaching lyrics to long notes" — and under ``\\lyricsto`` a tied group
+      takes exactly one syllable, on its first note. Counting the dash as well
+      hands the stream one token too many, pushing every later syllable onto
+      the wrong note.
+    * **Notes a slur is running over**, the one it ends on included: a slurred
+      group is one syllable, on its first note.
+
+    The rule for dashes was verified by rendering, not by reading the source: a
+    score of ``1 - 2 3 | 4 5 6 7`` with eight syllables engraves seven of them,
+    one per notehead, with the eighth unused — so the tied pair really does
+    consume a single token. Dashes reach the model both from the OMR path
+    (cross-barline ties, see ``extract.py``) and from the editor's parser
+    (every ``-`` token in a file is its own note object).
+    """
+    out: list[JianpuNote] = []
+    slurred = False
+    for measure in measures:
+        for note in measure:
+            if note.is_rest or note.symbol == '-':
+                continue
+            if not slurred:
+                out.append(note)
+            slurred = note.slur_start or (slurred and not note.slur_end)
+    return out
+
+
+def lyric_verses(measures: 'list[list[JianpuNote]]') -> dict[int, bool]:
+    """The verses present in *measures*, in order, and whether each is written
+    as an ``H:`` line: it has hanzi in it, a syllable on every note up to its
+    last one (see ``build_lyric_lines`` for why a gap rules ``H:`` out), and no
+    ``_`` in a syllable, which ``H:`` would swallow."""
+    notes = lyric_target_notes(measures)
+    out: dict[int, bool] = {}
+    for verse in sorted({verse for note in notes for verse in note.lyrics}):
+        last = max(i for i, note in enumerate(notes) if verse in note.lyrics)
+        sung = [note.lyrics[verse][0] for note in notes[:last + 1] if verse in note.lyrics]
+        text = ''.join(sung)
+        out[verse] = (len(sung) == last + 1 and '_' not in text
+                      and any(ord(c) in _CJK_RANGE for c in text))
+    return out
+
+
+def split_hanzi_lyrics(text: str) -> list[str]:
+    """One token per note of an ``H:`` line, split as jianpu-ly's
+    ``do_hanzi_spacing`` splits it: at spaces, before every hanzi that follows
+    another, and before an opening quote that follows one; ``_`` joins the
+    hanzi after it to the one before and is not printed."""
+    out: list[str] = []
+    need_space = False
+    for c in text:
+        is_hanzi = ord(c) in _CJK_RANGE
+        if need_space and (is_hanzi or c in _OPEN_QUOTES):
+            out.append(' ')
+            need_space = False
+        if is_hanzi:
+            need_space = True
+        if c == '_':
+            need_space = False
+        else:
+            out.append(c)
+    return ''.join(out).split()
+
+
+def _join_hanzi(text: str) -> str:
+    """*text*, one note's worth, so that an ``H:`` line keeps it on that note:
+    ``split_hanzi_lyrics`` undone. Wherever it might split -- before any hanzi
+    or opening quote but the first character, or one right after an opening
+    quote -- goes a ``_``: whether it would depends on the tokens before this
+    one, and a ``_`` too many does nothing."""
+    return ''.join(
+        f'_{c}' if i and text[i - 1] not in _OPEN_QUOTES and (ord(c) in _CJK_RANGE or c in _OPEN_QUOTES) else c
+        for i, c in enumerate(text))
 
 
 def build_lyric_lines(measures: 'list[list[JianpuNote]]') -> list[str]:
@@ -214,42 +338,34 @@ def build_lyric_lines(measures: 'list[list[JianpuNote]]') -> list[str]:
     ``H:`` (CJK) lines cannot use the same trick: jianpu-ly's own hanzi-spacing
     pass treats a bare ``_`` as "glue this hanzi to the previous one" and
     *strips* it from the output (see ``jianpu-ly.py``'s ``do_hanzi_spacing``
-    loop), so a skip token would silently vanish instead of skipping — worse
-    than emitting nothing. A CJK verse with any gap is therefore dropped
-    entirely (logged), rather than emitted misaligned.
+    loop), so a skip token would silently vanish instead of skipping. A CJK
+    verse with a gap is therefore written as an ``L:`` line, where ``_`` skips
+    and hanzi are ordinary words (verified by rendering). It used to be dropped
+    whole, which in the editor meant that inserting one note into a sung score
+    deleted its lyrics.
+
+    In an ``H:`` line every hanzi takes a note of its own unless ``_`` joins it
+    to the one before, so a note holding two is written ``天_地``
+    (``split_hanzi_lyrics`` reads it back).
     """
     if not ENABLE_LYRICS_OUTPUT:
         return []
 
-    non_rest = [note for measure in measures for note in measure if not note.is_rest]
-    verses: set[int] = set()
-    for note in non_rest:
-        verses.update(note.lyrics.keys())
-    if not verses:
-        return []
-
+    non_rest = lyric_target_notes(measures)
     lines: list[str] = []
-    for verse in sorted(verses):
+    for verse, is_cjk in lyric_verses(measures).items():
         tokens: list[str] = []
-        has_gap = False
-        is_cjk = False
         for note in non_rest:
             entry = note.lyrics.get(verse)
             if entry is None:
-                has_gap = True
+                if is_cjk:
+                    break   # past its last syllable: H: has no skip token, and needs none
                 tokens.append('_')
                 continue
             text, hyphenated = entry
-            if any(ord(c) in _CJK_RANGE for c in text):
-                is_cjk = True
+            if is_cjk:
+                text = _join_hanzi(text)
             tokens.append(f'{text}-' if hyphenated else text)
-        if is_cjk and has_gap:
-            _log_message(
-                f'[jianpu] 歌词第 {verse} 段含汉字且覆盖不连续（有音符缺歌词）——'
-                'H: 的 "_" 语义与跳过冲突，跳过该段以避免错位输出',
-                _logging.WARNING,
-            )
-            continue
         prefix = 'H:' if is_cjk else 'L:'
         stanza = f'{verse}. ' if verse != 1 else ''
         lines.append(f'{prefix} {stanza}{" ".join(tokens)}')
@@ -341,7 +457,47 @@ def note_to_jianpu(element, key_tonic_semitone: int = 0) -> JianpuNote:
         midi=note_midi,
         is_rest=False,
         lyrics=_extract_lyrics(element),
+        articulations=_extract_articulations(element),
     )
+
+
+def jianpu_note_to_midi(note: JianpuNote, key_tonic_semitone: int) -> Optional[int]:
+    """Invert note_to_jianpu(): recover the absolute MIDI pitch from a JianpuNote.
+
+    *key_tonic_semitone* must be the same reference tonic (0-11,
+    relative-major-reduced) note_to_jianpu() would have been called with —
+    see key_header_tonic_semitone() to derive it from a JianpuDoc.key_header.
+
+    Returns None for rests, dash-continuation tokens (symbol='-') and
+    unrecognised symbols ('?'). A dash's pitch is a function of the note it
+    continues, not of the dash token itself — resolving that is the job of
+    whatever merges consecutive dash notes into one sustained note (the
+    JianpuDoc -> renderer-JSON conversion), not this per-token function.
+    """
+    if note.is_rest or note.symbol in ('-', '?'):
+        return None
+    natural_semitone = _DIATONIC_TO_SEMITONE.get(note.symbol)
+    if natural_semitone is None:
+        return None
+    if note.accidental == '':
+        relative_semitone = natural_semitone
+    elif note.accidental == '#':
+        relative_semitone = (natural_semitone + 1) % 12
+    elif note.accidental == 'b':
+        relative_semitone = (natural_semitone - 1) % 12
+    else:
+        return None
+    octave_offset = note.upper_dots - note.lower_dots
+    return (key_tonic_semitone % 12) + 60 + octave_offset * 12 + relative_semitone
+
+
+def fill_midi(doc: JianpuDoc) -> None:
+    """Derive every note's ``midi`` from its digit and the key its measure is in."""
+    for section in doc.sections:
+        for measure, key in zip(section.measures, section.keys(doc.key_header), strict=True):
+            tonic = key_header_tonic_semitone(key)
+            for note in measure:
+                note.midi = jianpu_note_to_midi(note, tonic)
 
 
 def format_jianpu_note_text(note: JianpuNote) -> str:
@@ -364,8 +520,111 @@ def jianpu_octave_symbol(upper_dots: int, lower_dots: int) -> str:
     return ''
 
 
+# LilyPond's absolute dynamic marks — exactly the ``AbsoluteDynamicEvent``
+# definitions in the bundled LilyPond 2.24.4's ly/dynamic-scripts-init.ly, not
+# a list from memory. jianpu-ly itself has no list: it forwards any
+# backslash word to LilyPond verbatim, so the only real authority on what is
+# legal is LilyPond. All 22 were rendered through jianpu-ly and that LilyPond
+# with no error and no dropped event; an unknown word (``\foo``) or a
+# wrong case (``\PP``) is a LilyPond error.
+#
+# Hairpins (``\<`` ``\>`` ``\!``) are deliberately absent: they are spanner
+# start/stop events rather than a mark on one note, which is a different
+# shape of data — closer to a repeat than to a per-note attribute.
+HAIRPIN_STARTS: frozenset[str] = frozenset(('<', '>'))
+
+DYNAMIC_MARKS: frozenset[str] = frozenset((
+    'ppppp', 'pppp', 'ppp', 'pp', 'p', 'mp', 'mf', 'f', 'ff', 'fff', 'ffff', 'fffff',
+    'fp', 'sf', 'sfp', 'sff', 'sfz', 'fz', 'sp', 'spp', 'rfz', 'n',
+))
+
+# What a note can carry besides a dynamic, as LilyPond commands, from the digit
+# upwards as LilyPond stacks them. No ``\staccato``: over a digit its dot is
+# the octave dot -- ``1 \staccato`` prints exactly like ``1'`` -- so a staccato
+# is written as jianpu writes it, with the wedge.
+ARTICULATIONS: tuple[str, ...] = ('tenuto', 'staccatissimo', 'accent', 'trill', 'fermata')
+_ARTICULATION_OF_CLASS = {
+    'Tenuto': 'tenuto', 'Staccato': 'staccatissimo', 'Staccatissimo': 'staccatissimo',
+    'Accent': 'accent', 'Trill': 'trill', 'Fermata': 'fermata',
+}
+
+
+def _extract_articulations(element) -> list[str]:
+    """The marks of ``ARTICULATIONS`` a music21 note carries; others (bowings, turns, breaths, strong accents) are left out."""
+    found = {_ARTICULATION_OF_CLASS.get(type(mark).__name__) for mark in [*element.articulations, *element.expressions]}
+    return [mark for mark in ARTICULATIONS if mark in found]
+
+
 def jianpu_note_token(note: JianpuNote) -> str:
-    """Produce the jianpu-ly token string for a single note (pitch, octave marker, duration)."""
+    """Produce the jianpu-ly token string for a single note, with its marks.
+
+    Marks go right after the note's *head* token, before any
+    continuation dashes: ``1 \\f - - -``, not ``1 - - - \\f``. jianpu-ly attaches a
+    dynamic to the note written just before it, so after the last dash it
+    would land three beats late instead of on the attack.
+
+    A value outside ``DYNAMIC_MARKS`` / ``HAIRPIN_STARTS`` is not written: it
+    could only reach here through a bug, and writing it would make LilyPond
+    reject the whole file.
+
+    The order is always end, dynamic, start: close what was running, set the
+    level, open what comes next. It is a choice, not a requirement -- every
+    permutation was rendered through jianpu-ly and LilyPond and gave
+    pixel-identical pages and byte-identical MIDI -- so text written in
+    another order is normalised without changing what is heard or printed.
+    A slur's ``)`` and ``(`` come before them, in that order too.
+    """
+    token = _jianpu_note_token_bare(note)
+    marks = []
+    if note.slur_end:
+        marks.append(')')
+    if note.slur_start:
+        marks.append('(')
+    marks += [f'\\{mark}' for mark in ARTICULATIONS if mark in note.articulations]
+    if note.hairpin_end:
+        marks.append('\\!')
+    if note.dynamic in DYNAMIC_MARKS:
+        marks.append('\\' + note.dynamic)
+    if note.hairpin_start in HAIRPIN_STARTS:
+        marks.append('\\' + note.hairpin_start)
+    if not marks:
+        return token
+    head, _, tail = token.partition(' ')
+    return ' '.join([head, *marks] + ([tail] if tail else []))
+
+
+def measure_tokens(measure: 'list[JianpuNote]') -> str:
+    """The notes of one measure as jianpu-ly text, its tuplets in ``3[ ... ]``."""
+    words: list[str] = []
+    open_number = 0
+    for i, note in enumerate(measure):
+        if note.tuplet and not open_number:
+            words.append(f'{note.tuplet}[')
+        words.append(jianpu_note_token(note))
+        following = measure[i + 1].tuplet if i + 1 < len(measure) else 0
+        open_number = 0 if note.tuplet_end or following != note.tuplet else note.tuplet
+        if note.tuplet and not open_number:
+            words.append(']')
+    return ' '.join(words)
+
+
+def jianpu_token_shape(note: JianpuNote) -> tuple[int, int, int]:
+    """How a note is written: (underlines, augmentation dots, trailing dashes).
+
+    Read off the very text the serializer writes for the note, so whatever
+    draws the note from these numbers draws what the text says. ``q``/``s``/``d``
+    are one, two and three underlines; a trailing ``.`` is one dot. Trailing
+    dashes are the ``-`` tokens written after the head, which only happens for
+    a note longer than a dotted quarter (``1 -`` for a half note) -- never for
+    a note the parser read, where every ``-`` is a note of its own.
+    """
+    head, *tail = _jianpu_note_token_bare(note).split(' ')
+    lines = {'q': 1, 's': 2, 'd': 3}.get(head[0], 0)
+    return lines, int(head.endswith('.')), len(tail)
+
+
+def _jianpu_note_token_bare(note: JianpuNote) -> str:
+    """The token for pitch, octave marker and duration only — no dynamic."""
     if note.is_rest:
         base_note = '0'
     else:
@@ -441,14 +700,19 @@ def infer_duration_dots(duration: float) -> int:
     return 0
 
 
-def clone_jianpu_note(note: JianpuNote, duration: float, carry_lyrics: bool = True) -> JianpuNote:
+def clone_jianpu_note(note: JianpuNote, duration: float, is_first_fragment: bool = True) -> JianpuNote:
     """Clone a JianpuNote with a new duration (auto-normalised and dotted).
 
-    *carry_lyrics*: when a note is split into several duration-limited fragments
-    (see ``repair_jianpu_measure``'s ``split_duration_chunks`` loop), only the
-    *first* fragment should keep the original syllable — jianpu-ly counts every
-    emitted token as one lyric slot, so carrying the syllable onto every
-    fragment would desync all following lyrics by the fragment count minus one.
+    *is_first_fragment*: when a note is split into several duration-limited
+    fragments (see ``repair_jianpu_measure``'s ``split_duration_chunks`` loop),
+    only the *first* fragment keeps what is anchored to the note's attack:
+
+    * the syllable — jianpu-ly counts every emitted token as one lyric slot, so
+      carrying it onto every fragment would desync all following lyrics by
+      the fragment count minus one;
+    * the dynamic, the articulations and any hairpin or slur start/end — they mark where the note begins;
+      repeating them on each fragment would print the same mark several
+      times in a row.
     """
     normalized_duration = normalize_jianpu_duration(duration)
     return JianpuNote(
@@ -460,7 +724,13 @@ def clone_jianpu_note(note: JianpuNote, duration: float, carry_lyrics: bool = Tr
         duration_dots=infer_duration_dots(normalized_duration),
         midi=note.midi,
         is_rest=note.is_rest,
-        lyrics=note.lyrics if carry_lyrics else {},
+        lyrics=note.lyrics if is_first_fragment else {},
+        dynamic=note.dynamic if is_first_fragment else '',
+        hairpin_start=note.hairpin_start if is_first_fragment else '',
+        hairpin_end=note.hairpin_end if is_first_fragment else False,
+        articulations=note.articulations if is_first_fragment else [],
+        slur_start=note.slur_start and is_first_fragment,
+        slur_end=note.slur_end and is_first_fragment,
     )
 
 
@@ -515,3 +785,19 @@ _ANACRUSIS_CODE_TO_UNITS: dict[str, int] = {
 # 安全上限：超过此数量的小节被认为是 MusicXML 解析异常（内部偏移错误）
 # 将在日志中发出警告并截断。600 小节 ≈ 150 拍 4/4 = 已足够容纳给小篇音乐。
 MAX_SANE_BARS = 600
+
+
+_VOLTA_LABEL_UNSAFE_RE = re.compile(r'[^0-9,.\- ]')
+
+
+def volta_label(number: str) -> str:
+    """Turn a MusicXML ending number into a bracket label: ``'1'`` → ``'1.'``.
+
+    MusicXML allows ``"1, 2"`` for an ending taken on several passes, so commas
+    and spaces survive; anything else is dropped rather than written into a
+    LilyPond string literal. Returns ``''`` when nothing printable is left.
+    """
+    label = _VOLTA_LABEL_UNSAFE_RE.sub('', str(number or '')).strip()
+    if not label:
+        return ''
+    return label if label.endswith('.') else f'{label}.'

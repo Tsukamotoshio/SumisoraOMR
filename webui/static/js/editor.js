@@ -1,50 +1,44 @@
-// webui/static/js/editor.js — 简谱编辑页。
-// 左栏双模式（参考图 / 渲染预览），右栏行号文本编辑器；保存/渲染/导出走桥，
-// 头部 # 注释块由 Python 侧保护。从简谱预览页「编辑」进入。
-// Split out of the former monolithic app.js (P0-3) — pure move, no behavior change.
+// webui/static/js/editor.js — 简谱编辑页的入口：打开、保存、渲染预览、导出。
+// 左边谱面，右边参考侧栏，底下文本。保存、渲染、导出走桥，头部 # 注释块由 Python 侧保护。
+// 从简谱预览页「编辑」进入。各功能在 editor-*.js，共用的状态在 editor-state.js；
+// 它们互相调用，但只在函数里：顶层代码不碰别的 editor-*.js，所以循环导入不影响加载。
 'use strict';
 
 import { $, api, t, toast, showPage } from './core.js';
 import { PdfView } from './pdfview.js';
+import { jianpuPlayer } from './jianpu-play.js';
+import { drawPages, printSheets } from './scorepage.js';
+import { ed } from './editor-state.js';
+import {
+  edDirty, edDiagnostics, edJumpTo, ERROR_TOASTS, edRunLint, edSetDirty, edUpdateGutter,
+} from './editor-text.js';
+import { edShowTab, edSyncPdfBar } from './editor-panels.js';
+import {
+  edLoadJianpuRenderLib, edPageBreaks, edOffscreenHost, edGraphicalTimer, edHeaderMarks, edRenderGraphical,
+} from './editor-score.js';
+import { edSyncTransport } from './editor-playback.js';
+import { edEndLasso } from './editor-select.js';
+import { edSettledText } from './editor-edit.js';
+import { edSyncHeaderForm, edClosePopovers } from './editor-header.js';
+import { edCloseMenu } from './editor-keys.js';
 
-const edPvView = new PdfView($('ed-pv-canvas'), $('ed-pv-stage'), $('ed-pv-pageinfo'));
-const edRefView = new PdfView($('ed-ref-canvas'), $('ed-ref-stage'), null);
-let edDirty = false;
-let edLoaded = false;
+// 页码不交给 PdfView 自己写：两个视图共用侧栏底部那一条，由 edSyncPdfBar 按当前标签填。
+export const edPvView = new PdfView($('ed-pv-canvas'), $('ed-pv-stage'), null);
+export const edRefView = new PdfView($('ed-ref-canvas'), $('ed-ref-stage'), null);
+export let edLoaded = false;
 
-function edSetDirty(v) {
-  edDirty = v;
-  $('ed-dirty').classList.toggle('hidden', !v);
+let edWantGraphical = false;
+
+/** The experimental graphical editor on or off, from the next score opened on: the one open keeps what it has. */
+export function edSetGraphical(on) {
+  edWantGraphical = on;
 }
 
-function edUpdateGutter() {
-  const ta = $('ed-text');
-  const lines = (ta.value.match(/\n/g) || []).length + 1;
-  const cur = ta.value.slice(0, ta.selectionStart).split('\n').length;
-  const g = $('ed-gutter');
-  g.replaceChildren();
-  for (let i = 1; i <= lines; i++) {
-    const d = document.createElement('div');
-    d.textContent = String(i);
-    if (i === cur) d.className = 'cur';
-    g.appendChild(d);
-  }
-  g.scrollTop = ta.scrollTop;
-  const col = ta.selectionStart - ta.value.lastIndexOf('\n', ta.selectionStart - 1);
-  $('ed-linecol').textContent = t('w.ed.line_col', { l: cur, c: col });
-}
-
-function edShowTab(which) {
-  $('ed-tab-ref').setAttribute('aria-selected', String(which === 'ref'));
-  $('ed-tab-pv').setAttribute('aria-selected', String(which === 'pv'));
-  $('ed-ref-stage').classList.toggle('hidden', which !== 'ref');
-  $('ed-pv-stage').classList.toggle('hidden', which !== 'pv');
-}
-$('ed-tab-ref').addEventListener('click', () => edShowTab('ref'));
-$('ed-tab-pv').addEventListener('click', () => edShowTab('pv'));
-
-function edApplyLoad(r) {
+export function edApplyLoad(r) {
   edLoaded = true;
+  ed.graphical = edWantGraphical;
+  $('page-editor').classList.toggle('text-only', !ed.graphical);
+  edLoadedPath = r.path;
   $('ed-name').textContent = r.name;
   $('ed-hint').textContent = '';
   const ta = $('ed-text');
@@ -52,6 +46,7 @@ function edApplyLoad(r) {
   ta.value = r.body || '';
   edSetDirty(false);
   edUpdateGutter();
+  edRunLint();
   // 左栏参考
   const img = $('ed-ref-img');
   const ph = $('ed-ref-ph');
@@ -65,18 +60,50 @@ function edApplyLoad(r) {
   } else if (r.source && r.source.kind === 'pdf') {
     ph.parentElement.classList.add('hidden');
     $('ed-left-name').textContent = r.source.path.split(/[\\/]/).pop();
-    edRefView.open(`/file?path=${encodeURIComponent(r.source.path)}`).catch(() => {});
+    edRefView.open(`/file?path=${encodeURIComponent(r.source.path)}`).then(edSyncPdfBar, () => {});
   } else {
     ph.parentElement.classList.remove('hidden');
     ph.textContent = t('w.ed.no_source');
     $('ed-left-name').textContent = '';
   }
   // 预览面板复位
+  edPreviewFailed = false;
   edPvView.close();
   $('ed-pv-ph').parentElement.classList.remove('hidden');
   $('ed-pv-ph').textContent = t('w.ed.no_preview_yet');
+  // 图形预览复位（换文件后旧渲染作废，切到该 tab 时才重新拉取，见 edRenderGraphical）
+  clearTimeout(edGraphicalTimer);
+  ed.loadGen += 1;
+  ed.drawnText = null;
+  ed.graphicalSeq += 1;          // 作废上一个文件那次还在飞的渲染请求
+  ed.graphicalRendered = false;
+  ed.graphicalStale = false;
+  ed.renderers = [];             // 容器即将清空，实例引用一并作废
+  ed.highlighted = [];
+  ed.sectionNotes = [];
+  ed.sectionIdIndex = [];
+  ed.sectionSlots = [];
+  ed.selection = null;
+  ed.inputMode = false;          // 换文件不该带着上一份谱子的录入状态
+  ed.cursor = null;
+  ed.lossy = null;               // 新文件重新判定，确认也要重新问一次
+  ed.lossyAcked = false;
+  edClosePopovers();
+  edCloseMenu();
+  edEndLasso();
+  jianpuPlayer.load([]);        // 新文件画出来才有得播；解析失败时不能还放着上一份
+  edSyncTransport();
+  ed.doc = null;                 // 换文件：旧模型与它的撤销历史一并作废
+  ed.history = null;
+  edSyncHeaderForm();
+  $('ed-gr-container').replaceChildren();
+  $('ed-gr-ph').parentElement.classList.remove('hidden');
+  $('ed-gr-ph').textContent = t('w.ed.graphical_placeholder');
   edShowTab(r.source ? 'ref' : 'pv');
   showPage('editor');
+  // 谱面是主画布，打开即画（以前要等用户点「图形预览」标签）。页面刚露面、面板
+  // 宽度此刻已经量得到，所以第一次就按真实宽度换行，不会先画一遍长行再重排。
+  edRenderGraphical();
 }
 
 export async function edOpenForPdf(pdfPath) {
@@ -95,11 +122,23 @@ $('ed-open').addEventListener('click', async () => {
   edApplyLoad(r);
 });
 
-async function edSave() {
+/** Clears the unsaved mark, unless the text or the header's marks went on changing while these were being saved. */
+function edMarkSaved(text, marks, gen) {
+  const same = !marks || JSON.stringify(marks) === JSON.stringify(edHeaderMarks());
+  if (gen === ed.loadGen && $('ed-text').value === text && same) edSetDirty(false);
+}
+
+export async function edSave() {
   if (!edLoaded) return false;
-  const r = await api().editor_save($('ed-text').value);
+  const gen = ed.loadGen;
+  const text = await edSettledText();
+  if (gen !== ed.loadGen) return false;
+  const marks = edHeaderMarks();
+  const breaks = await edPageBreaks(text);
+  if (gen !== ed.loadGen) return false;   // 等待期间换了文件：这份文本不属于现在这个文件
+  const r = await api().editor_save(text, breaks.lines, breaks.pages, marks);
   if (r.ok) {
-    edSetDirty(false);
+    edMarkSaved(text, marks, gen);
     toast(t('w.ed.saved', { name: r.name }));
     return true;
   }
@@ -110,101 +149,112 @@ $('ed-save').addEventListener('click', edSave);
 
 $('ed-render').addEventListener('click', async () => {
   if (!edLoaded) return;
-  const r = await api().editor_render_preview($('ed-text').value);
+  const gen = ed.loadGen;
+  const text = await edSettledText();
+  if (gen !== ed.loadGen) return;
+  const marks = edHeaderMarks();
+  const breaks = await edPageBreaks(text);
+  if (gen !== ed.loadGen) return;
+  const r = await api().editor_render_preview(text, breaks.lines, breaks.pages, marks);
   if (!r.ok) { toast(t('w.ed.save_failed', { e: r.error || '' })); return; }
-  edSetDirty(false);        // render 内部已保存
-  edShowTab('pv');
+  edMarkSaved(text, marks, gen);   // render 内部已保存
+  edShowTab('pv', { reveal: true });
   edPvView.close();
+  edSyncPdfBar();
   $('ed-pv-ph').parentElement.classList.remove('hidden');
   $('ed-pv-ph').textContent = t('w.tp.rendering');
 });
 window.addEventListener('editor_preview_ready', (e) => {
   const d = e.detail || {};
+  edPreviewFailed = !d.ok;
   if (!d.ok) {
     $('ed-pv-ph').textContent = t('w.st.render_failed', { e: d.error || '' });
+    toast(t('w.st.render_failed', { e: d.error || '' }), { severity: 'error', action: edDrawnExportAction() });
     return;
   }
   $('ed-pv-ph').parentElement.classList.add('hidden');
-  edShowTab('pv');
-  edPvView.open(`/file?path=${encodeURIComponent(d.pdf)}`).catch((e2) => toast(t('w.pv.open_failed', { e: e2 })));
+  edShowTab('pv', { reveal: true });
+  edPvView.open(`/file?path=${encodeURIComponent(d.pdf)}`)
+    .then(edSyncPdfBar, (e2) => toast(t('w.pv.open_failed', { e: e2 })));
 });
+
+// 阶段 V5a：jianpu-ly 拒收或 LilyPond 失败时的另一条路——把编辑器排好的 A4 页原样印成 PDF。
+let edPreviewFailed = false;   // 最近一次渲染预览失败了：build/ 里若还有 PDF，也是更早的旧稿
+let edExportingDrawn = false;
+let edLoadedPath = '';
+
+async function edExportAsDrawn() {
+  if (!edLoaded || edExportingDrawn) return;
+  edExportingDrawn = true;
+  let draft = null;
+  let sheets = null;
+  try {
+    const gen = ed.loadGen;
+    const body = await edSettledText();
+    if (gen !== ed.loadGen) return;
+    const data = await api().editor_graphical_data(body, edHeaderMarks());
+    if (!data.ok) {
+      toast(data.error === 'parse_error' ? t('w.ed.export_as_drawn_unreadable', { line: data.line })
+        : t('w.tp.export_failed', { e: data.message || data.error || '' }), { severity: 'error' });
+      return;
+    }
+    const jr = await edLoadJianpuRenderLib();
+    draft = edOffscreenHost();
+    sheets = document.createElement('div');
+    sheets.id = 'score-print';
+    sheets.append(...printSheets(jr, drawPages(jr, data.renders, draft)));
+    if (gen !== ed.loadGen) return;   // 等待期间换了文件：别把这份印到那份的名下
+    document.body.appendChild(sheets);
+    const r = await api().editor_export_as_drawn(edLoadedPath);
+    if (r.ok) toast(t('w.ed.exported', { dest: r.dest }));
+    else toast(t('w.tp.export_failed', { e: r.error || '' }), { severity: 'error' });
+  } catch (e) {
+    toast(t('w.tp.export_failed', { e: String(e) }), { severity: 'error' });
+  } finally {
+    if (draft) draft.remove();
+    if (sheets) sheets.remove();
+    edExportingDrawn = false;
+  }
+}
+
+/** The toast button that does it -- for the file open now: the toast may outlive that file. None in the text editor. */
+function edDrawnExportAction() {
+  if (!ed.graphical) return null;
+  const gen = ed.loadGen;
+  return { label: t('w.ed.export_as_drawn'), onClick: () => { if (gen === ed.loadGen) edExportAsDrawn(); } };
+}
 
 $('ed-export').addEventListener('click', async () => {
   if (!edLoaded) return;
+  // 不阻断原则：校验只警告，唯独 🔴 级别的非法 token 在导出这一步硬拦截（见 B5 校验层）。
+  const firstError = edDiagnostics.find((d) => d.severity === 'error');
+  if (firstError) {
+    const blocked = (ERROR_TOASTS[firstError.code] || ERROR_TOASTS.generic).blocked;
+    toast(t(blocked), {
+      severity: 'error', onClick: () => edJumpTo(firstError.start, firstError.end), action: edDrawnExportAction(),
+    });
+    return;
+  }
+  if (edPreviewFailed) {
+    toast(t('w.ed.export_after_failure'), { severity: 'error', action: edDrawnExportAction() });
+    return;
+  }
   const r = await api().editor_export_to_output();
   if (r.ok) toast(t('w.ed.exported', { dest: r.dest }));
   else if (r.error === 'no_preview') toast(t('w.ed.export_need_preview'));
   else toast(t('w.tp.export_failed', { e: r.error || '' }));
 });
 
+$('ed-export-midi').addEventListener('click', async () => {
+  if (!edLoaded) return;
+  const r = await api().editor_export_midi(await edSettledText());
+  if (r.ok) toast(t('w.ed.exported', { dest: r.dest }));
+  else if (r.error === 'parse_error') toast(t('w.ed.export_midi_unreadable', { line: r.line }), { severity: 'error' });
+  else toast(t('w.tp.export_failed', { e: r.error || '' }));
+});
+
 $('ed-back').addEventListener('click', () => {
   if (edDirty && !confirm(t('w.ed.unsaved_confirm'))) return;
+  jianpuPlayer.stop();   // 别让声音跟着用户飘到别的页面去
   showPage('jianpu');
 });
-
-// 编辑器输入行为：脏标记 + 行号同步 + Ctrl+S
-const edTa = $('ed-text');
-edTa.addEventListener('input', () => { edSetDirty(true); edUpdateGutter(); });
-edTa.addEventListener('scroll', () => { $('ed-gutter').scrollTop = edTa.scrollTop; });
-for (const ev of ['keyup', 'click']) edTa.addEventListener(ev, edUpdateGutter);
-edTa.addEventListener('keydown', (e) => {
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
-    e.preventDefault();
-    edSave();
-  }
-});
-
-// 符号参考面板（键复用 gui/strings 的 jianpu_editor.symbol_*）
-$('ed-symbols').addEventListener('click', () => {
-  const panel = $('ed-symbols-panel');
-  if (panel.childElementCount === 0) {
-    const SECTIONS = [
-      ['jianpu_editor.symbol_section_notes',
-        ['notes', 'rest', 'accidental', 'high_octave', 'low_octave'].map((k) => [`jianpu_editor.symbol_${k}_row`, `jianpu_editor.symbol_${k}_desc`])],
-      ['jianpu_editor.symbol_section_duration',
-        [1, 2, 3, 4, 5, 6, 7, 8].map((i) => [`jianpu_editor.symbol_duration_row_${i}`, `jianpu_editor.symbol_duration_desc_${i}`])],
-      ['jianpu_editor.symbol_section_structure',
-        [1, 2, 3, 4, 5].map((i) => [`jianpu_editor.symbol_structure_row_${i}`, `jianpu_editor.symbol_structure_desc_${i}`])],
-      ['jianpu_editor.symbol_section_polyphony',
-        [1, 2, 3].map((i) => [`jianpu_editor.symbol_polyphony_row_${i}`, `jianpu_editor.symbol_polyphony_desc_${i}`])],
-    ];
-    for (const [secKey, rows] of SECTIONS) {
-      const h = document.createElement('h4');
-      h.textContent = t(secKey);
-      panel.appendChild(h);
-      for (const [rowKey, descKey] of rows) {
-        const div = document.createElement('div');
-        div.className = 'sym';
-        const code = document.createElement('code');
-        code.textContent = t(rowKey);
-        const span = document.createElement('span');
-        span.textContent = t(descKey);
-        div.append(code, span);
-        panel.appendChild(div);
-      }
-    }
-  }
-  panel.classList.toggle('hidden');
-});
-// 参考图点击 → 按纵向比例映射到文本行（与 Flet 版同为粗略映射），定位光标并滚动到该行
-$('ed-ref-img').addEventListener('click', (e) => {
-  const ta = $('ed-text');
-  if (ta.disabled || !ta.value) return;
-  const rect = e.target.getBoundingClientRect();
-  const frac = Math.min(0.999, Math.max(0, (e.clientY - rect.top) / rect.height));
-  const lines = ta.value.split('\n');
-  const target = Math.floor(frac * lines.length);
-  let pos = 0;
-  for (let i = 0; i < target; i++) pos += lines[i].length + 1;
-  ta.focus();
-  ta.setSelectionRange(pos, pos + (lines[target] ? lines[target].length : 0));
-  const lineHeight = parseFloat(getComputedStyle(ta).lineHeight) || 21;
-  ta.scrollTop = Math.max(0, target * lineHeight - ta.clientHeight / 2);
-  edUpdateGutter();
-});
-
-$('ed-pv-prev').addEventListener('click', () => edPvView.prev());
-$('ed-pv-next').addEventListener('click', () => edPvView.next());
-$('ed-pv-zoomin').addEventListener('click', () => edPvView.zoom(1.2));
-$('ed-pv-zoomout').addEventListener('click', () => edPvView.zoom(1 / 1.2));
-$('ed-pv-zoomfit').addEventListener('click', () => edPvView.zoomFit());

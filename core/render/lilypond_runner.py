@@ -755,8 +755,8 @@ def _inject_metadata_to_lilypond(ly_path: Path, mxl_path: Path) -> tuple[str, st
         if raw_composer.lower() in _GENERIC:
             raw_composer = ''
 
-        # ASCII-only composer for the header block (font block will handle CJK
-        # in the markup; the header composer is only a fallback).
+        # ASCII-only composer for the header block (the \markup title
+        # carries the CJK text; the header composer is only a fallback).
         composer_ascii = _ascii_only(raw_composer)
 
         def _esc(s: str) -> str:
@@ -785,24 +785,17 @@ def _inject_metadata_to_lilypond(ly_path: Path, mxl_path: Path) -> tuple[str, st
 
 
 def _apply_title_markup_to_staff_ly(ly_path: Path, raw_title: str, raw_composer: str = '') -> None:
-    """Inject a CJK-capable font block and \\markup title into a staff .ly file.
+    """Inject a \\markup title into a staff .ly file.
 
     Mirrors the title-injection logic in sanitize_generated_lilypond_file() for
     musicxml2ly-generated staff files: inserts a LilyPond \\markup block (with
-    the bundled CJK font) before the first \\score {}, so both CJK and ASCII
+    the font of resolve_lilypond_font_name()) before the first \\score {}, so both CJK and ASCII
     titles render correctly without any post-render overlay.
     """
     try:
-        from .renderer import ensure_lilypond_font_block, build_lilypond_title_markup
+        from .renderer import build_lilypond_title_markup, insert_title_markup
         text = ly_path.read_text(encoding='utf-8', errors='ignore')
-        text = ensure_lilypond_font_block(text)
-        title_markup = build_lilypond_title_markup(raw_title, raw_composer)
-        if (
-            title_markup
-            and '\\score {' in text
-            and '\\fill-line { \\fontsize #3 \\bold' not in text.split('\\score {', 1)[0]
-        ):
-            text = text.replace('\\score {', title_markup + '\\score {', 1)
+        text = insert_title_markup(text, build_lilypond_title_markup(raw_title, raw_composer))
         ly_path.write_text(text, encoding='utf-8')
         LOGGER.debug('_apply_title_markup_to_staff_ly: 已注入标题标记 "%s"', raw_title)
     except Exception as exc:
@@ -977,9 +970,9 @@ def render_musicxml_staff_pdf(mxl_path: Path, out_dir: Path) -> Optional[Path]:
     # Step 3: Append title/composer from MusicXML metadata.
     raw_title, raw_composer = _inject_metadata_to_lilypond(ly_path, mxl_path)
 
-    # Step 3b: Inject font block + \markup title block — same approach as the
+    # Step 3b: Inject the \markup title block — same approach as the
     # jianpu rendering pipeline.  This handles both CJK and ASCII titles via
-    # the bundled NotoSansSC font, replacing the previous ReportLab overlay hack.
+    # the font of resolve_lilypond_font_name().
     _apply_title_markup_to_staff_ly(ly_path, raw_title, raw_composer)
 
     # Step 4: LilyPond → PDF（使用已有的 render_lilypond_pdf）
@@ -1002,4 +995,5 @@ from .jianpu_runner import (  # noqa: E402, F401
     render_jianpu_ly_from_mxl,
     merge_polyphonic_jianpu_staves,
     inject_repeat_barlines_to_ly,
+    inject_volta_brackets_to_ly,
 )
