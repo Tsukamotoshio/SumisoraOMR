@@ -793,15 +793,9 @@ def _apply_title_markup_to_staff_ly(ly_path: Path, raw_title: str, raw_composer:
     titles render correctly without any post-render overlay.
     """
     try:
-        from .renderer import build_lilypond_title_markup
+        from .renderer import build_lilypond_title_markup, insert_title_markup
         text = ly_path.read_text(encoding='utf-8', errors='ignore')
-        title_markup = build_lilypond_title_markup(raw_title, raw_composer)
-        if (
-            title_markup
-            and '\\score {' in text
-            and '\\fill-line { \\fontsize #3 \\bold' not in text.split('\\score {', 1)[0]
-        ):
-            text = text.replace('\\score {', title_markup + '\\score {', 1)
+        text = insert_title_markup(text, build_lilypond_title_markup(raw_title, raw_composer))
         ly_path.write_text(text, encoding='utf-8')
         LOGGER.debug('_apply_title_markup_to_staff_ly: 已注入标题标记 "%s"', raw_title)
     except Exception as exc:

@@ -47,10 +47,10 @@ def score_header(doc) -> dict:
     file declares none, and a default must not be printed as if written.
     """
     header: dict = {}
-    if doc.title:
-        header['title'] = doc.title
-    if doc.composer:
-        header['composer'] = doc.composer
+    if doc.title.strip():
+        header['title'] = doc.title.strip()
+    if doc.composer.strip():
+        header['composer'] = doc.composer.strip()
     if doc.tempo and doc.tempo > 0:
         header['tempo'] = doc.tempo
     return header

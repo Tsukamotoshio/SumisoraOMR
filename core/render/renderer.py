@@ -296,28 +296,51 @@ def ensure_embeddable_cjk_fonts(text: str) -> str:
     return text.replace('\\score {', _CJK_LYRIC_FONTS + '\\score {', 1)
 
 
+# LilyPond 对过宽的一行既不折行也不缩小，直接印出页边。缩小后仍占原来的高度，谱面不随标题长短移动。
+_FIT_WIDTH = """#(define-markup-command (fit-width layout props arg) (markup?)
+  (let* ((stencil (interpret-markup layout props arg))
+         (width (interval-length (ly:stencil-extent stencil X)))
+         (room (ly:output-def-lookup layout 'line-width)))
+    (if (> width room)
+        (ly:make-stencil (ly:stencil-expr (ly:stencil-scale stencil (/ room width) (/ room width)))
+                         (cons 0 room)
+                         (ly:stencil-extent stencil Y))
+        stencil)))
+"""
+
+
 def build_lilypond_title_markup(title: str, composer: str = '') -> str:
-    """Build a LilyPond \\markup block that displays the title (and optional composer) at the top of the page."""
-    safe_title = escape_lilypond_text(title.strip())
-    if not safe_title:
+    """Build a LilyPond \\markup block with the title and composer, whichever there are, for the top of the page.
+
+    A line wider than the page's text is made smaller until it fits.
+    """
+    title, composer = title.strip(), composer.strip()
+    if not title and not composer:
         return ''
 
     lilypond_font_name = resolve_lilypond_font_name() or 'Sans'
     safe_font_name = escape_lilypond_text(lilypond_font_name)
-    composer_line = ''
-    if composer.strip():
-        safe_composer = escape_lilypond_text(composer.strip())
-        composer_line = f'    \\fill-line {{ "" \\fontsize #1 \\italic "{safe_composer}" }}\n'
+    lines = ''
+    if title:
+        lines += f'    \\fill-line {{ \\fit-width \\fontsize #3 \\bold "{escape_lilypond_text(title)}" }}\n'
+    if composer:
+        lines += f'    \\fill-line {{ "" \\fit-width \\fontsize #1 \\italic "{escape_lilypond_text(composer)}" }}\n'
     return (
+        f'{_FIT_WIDTH}'
         '\\markup {\n'
         f'  \\override #\'(font-name . "{safe_font_name}")\n'
         '  \\column {\n'
-        f'    \\fill-line {{ \\fontsize #3 \\bold "{safe_title}" }}\n'
-        f'{composer_line}'
+        f'{lines}'
         '    \\vspace #1\n'
         '  }\n'
         '}\n'
     )
+
+
+def insert_title_markup(text: str, markup: str) -> str:
+    """Put *markup* (see build_lilypond_title_markup) before the first score of *text*, unless one is there."""
+    before, score, after = text.partition('\\score {')
+    return text if not score or '\\fit-width' in before else before + markup + score + after
 
 
 def _ensure_tagline_suppressed(text: str) -> str:
@@ -428,8 +451,7 @@ def sanitize_generated_lilypond_file(
                 + _extract_lyric_contexts(text, match.end())
                 + '\n>>\n\\header{\n  title=""\n  composer=""\n  instrument=""\n  tagline=##f\n}\n\\layout{}\n}\n'
             )
-            if title_markup and '\\score {' in rebuilt and '\\fill-line { \\fontsize #3 \\bold' not in rebuilt.split('\\score {', 1)[0]:
-                rebuilt = rebuilt.replace('\\score {', title_markup + '\\score {', 1)
+            rebuilt = insert_title_markup(rebuilt, title_markup)
             ly_path.write_text(_ensure_tagline_suppressed(ensure_embeddable_cjk_fonts(rebuilt)), encoding='utf-8')
             return
 
@@ -442,8 +464,7 @@ def sanitize_generated_lilypond_file(
         text = text.replace('\\paper {', f'{_header_clear}\n\\paper {{', 1)
     else:
         text = f'{_header_clear}\n' + text
-    if title_markup and '\\score {' in text and '\\fill-line { \\fontsize #3 \\bold' not in text.split('\\score {', 1)[0]:
-        text = text.replace('\\score {', title_markup + '\\score {', 1)
+    text = insert_title_markup(text, title_markup)
     ly_path.write_text(_ensure_tagline_suppressed(ensure_embeddable_cjk_fonts(text)), encoding='utf-8')
 
 
@@ -774,8 +795,9 @@ def render_editor_txt_to_pdf(txt_path: Path, work_dir: Path) -> tuple[Optional[P
     ly = work_dir / f'{txt_path.name.removesuffix(".jianpu.txt")}.ly'
     if not render_jianpu_ly(txt_path, ly) or not ly.exists():
         return None, 'jianpu-ly 转换失败'
-    title = next((ln.strip()[len('title='):] for ln in body.splitlines() if ln.strip().startswith('title=')), '')
-    sanitize_generated_lilypond_file(ly, title)
+    title, composer = (next((ln.strip()[len(key):] for ln in body.splitlines() if ln.strip().startswith(key)), '')
+                       for key in ('title=', 'composer='))
+    sanitize_generated_lilypond_file(ly, title, composer)
     voice_groups, repeat_barlines, volta_brackets = parse_jianpu_meta_comment(header)
     merge_polyphonic_jianpu_staves(ly, voice_groups)
     inject_repeat_barlines_to_ly(ly, repeat_barlines)

@@ -8,7 +8,7 @@
 # BEGIN and END markers, so every lyric context was dropped and no rendered PDF
 # ever showed a syllable — measured on the three lyric-carrying files in
 # editor-workspace/: 1, 2 and 1 contexts, all of them outside the kept span.
-from core.render.renderer import _extract_lyric_contexts, sanitize_generated_lilypond_file
+from core.render.renderer import _extract_lyric_contexts, build_lilypond_title_markup, sanitize_generated_lilypond_file
 
 # Shaped like the real jianpu-ly output, trimmed to what the rebuild looks at.
 LY = '''\\version "2.20.0"
@@ -92,3 +92,19 @@ def test_hanzi_lyrics_get_fonts_that_can_be_embedded(tmp_path):
     p.write_text(score % 'la la', encoding='utf-8')
     sanitize_generated_lilypond_file(p, 'X')
     assert 'SimSun' not in p.read_text(encoding='utf-8')
+
+
+def test_the_title_block_prints_whichever_line_there_is():
+    title, composer = '\\fontsize #3 \\bold "T"', '\\fontsize #1 \\italic "C"'
+    for given in (('T', 'C'), ('T', ''), (' ', 'C')):
+        markup = build_lilypond_title_markup(*given)
+        assert (title in markup, composer in markup) == (given[0] == 'T', given[1] == 'C')
+    assert build_lilypond_title_markup('', ' ') == ''
+
+
+def test_the_title_block_goes_in_once(tmp_path):
+    p = tmp_path / 's.ly'
+    p.write_text('\\score { c }\n', encoding='utf-8')
+    for _ in range(2):
+        sanitize_generated_lilypond_file(p, '', 'C')
+    assert p.read_text(encoding='utf-8').count('\\markup {') == 1
