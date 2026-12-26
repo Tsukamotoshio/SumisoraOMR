@@ -177,7 +177,7 @@ THIRD_PARTY_NOTICES.md   # Third-party component licenses
 
 - **Recognition accuracy** depends heavily on scan quality. Blurry or complex scores may produce wrong or missing notes.
 - **Polyphony** — up to 4 independent voices are rendered as separate staves in both Jianpu and staff previews; very dense chords or more than 4 simultaneous voices may lose some notes.
-- **Lyrics** are carried over only when the OMR engine reads them (Audiveris, which Auto mode uses for PDFs exported from notation software); Homr does not recognise lyrics. They can be typed in the graphical editor.
+- **Lyrics and dynamics** are carried over only when the OMR engine reads them: Audiveris does (Auto mode uses it for PDFs exported from notation software), Homr does not. They can be added in the graphical editor.
 - **Processing speed** — Recognizing a single score can take several minutes; multi-page PDFs take longer.
 - **Edge cases** — uncommon time signatures may yield inaccurate results. Grace notes, tremolo and D.C./Segno/Fine marks are not converted to Jianpu.
 - **Repeats in MIDI** — exported MIDI from the editor plays straight through without expanding repeats.

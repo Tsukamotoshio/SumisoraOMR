@@ -10,7 +10,7 @@ All notable changes to SumisoraOMR are documented here. Format follows
 ## [0.6.0] - 2026-12-26
 
 Jianpu output now keeps much more of the staff score — triplets, slurs,
-dynamics, articulations, endings, lyrics and mid-score changes — and a graphical
+dynamics, articulations, endings and mid-score changes — and a graphical
 editor that works on the score itself arrives as an experimental option.
 
 ### Added
@@ -38,9 +38,9 @@ editor that works on the score itself arrives as an experimental option.
   PDF. This uses the installed Microsoft Edge.
 
 ### Fixed
-- **Lyrics never reached the jianpu PDF.** They were in the text, but a cleanup
-  step dropped them before engraving. They now print, and a held note no longer
-  uses up a second syllable.
+- **Lyrics slipped onto the wrong notes after a held note**, which used up a
+  syllable for every dash. A Chinese verse with an unsung note in it is no
+  longer dropped whole.
 - A dynamic that OMR read as a lyric (`mf`, `pp`) is a dynamic again.
 - "Re-render" on the preview page lost repeats and merged staves.
 - A closing repeat on the last measure was overwritten by the final barline.
