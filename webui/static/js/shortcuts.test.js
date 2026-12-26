@@ -21,12 +21,14 @@ test('no two rows answer to the same key in the same mode', () => {
   }
 });
 
+const MENU_ONLY = ['tempo'];      // no key: in the context menu alone
+
 test('the editor has an action for every row, and no action without a row', () => {
   const src = readFileSync(new URL('./editor-keys.js', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
   const block = /const ED_ACTIONS = \{\n([\s\S]*?)\n\};/.exec(src);
   assert.ok(block, 'ED_ACTIONS not found in editor-keys.js -- renamed? update this test');
   const actions = [...block[1].matchAll(/^ {2}'?([a-z-]+)'?:/gm)].map((m) => m[1]);
-  assert.deepEqual([...actions].sort(), [...new Set(SHORTCUTS.map((s) => s.id))].sort());
+  assert.deepEqual([...actions].sort(), [...new Set([...SHORTCUTS.map((s) => s.id), ...MENU_ONLY])].sort());
 });
 
 test('every row can be listed in the help', () => {
@@ -40,7 +42,7 @@ test('every menu item is an action that needs no key of its own', () => {
   for (const [kind, groups] of Object.entries(CONTEXT_MENU)) {
     const ids = groups.flat().map((i) => i.id);
     assert.equal(new Set(ids).size, ids.length, kind);
-    for (const id of ids) {
+    for (const id of ids.filter((i) => !MENU_ONLY.includes(i))) {
       const row = SHORTCUTS.find((s) => s.id === id);
       assert.ok(row, id);
       assert.ok(!['pitch', 'insert-note', 'input-accidental'].includes(id), `${id} reads the pressed key`);

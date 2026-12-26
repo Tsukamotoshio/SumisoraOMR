@@ -3,7 +3,7 @@ import logging as _logging
 from collections.abc import Sequence
 from typing import Optional
 
-from music21 import chord as m21chord, dynamics as m21dynamics, expressions as m21expressions, key as m21key, layout as m21layout, note as m21note, spanner as m21spanner, stream
+from music21 import chord as m21chord, dynamics as m21dynamics, expressions as m21expressions, key as m21key, layout as m21layout, note as m21note, spanner as m21spanner, stream, tempo as m21tempo
 
 from ...config import ALLOWED_JIANPU_DURATIONS, JianpuNote
 from ...utils import log_message
@@ -487,6 +487,36 @@ def _rescue_dynamics_from_lyrics(measures: list[list[JianpuNote]]) -> None:
             del note.lyrics[verse]
             log_message(f'[jianpu] 歌词里的 "{text}" 认作力度记号 \\{mark}', _logging.DEBUG)
             break
+
+
+def score_tempos(score) -> tuple[int, list[dict]]:
+    """The tempo *score* opens with, in quarters a minute (0: none printed), and those that take
+    over later, as ``JianpuSection.changes``. A mark inside a measure counts from its start;
+    of several, the last. What follows the opening one in the first measure counts from the second.
+
+    When more than a quarter of the measures change it, it is a performance's timing (an
+    imported MIDI file), not notation: then only the opening tempo is kept.
+    """
+    at: dict[int, int] = {}
+    count = 0
+    for part in score.parts or [score]:
+        measures = list(part.getElementsByClass(stream.Measure))
+        count = max(count, len(measures))
+        for index, measure in enumerate(measures):
+            found = [round(mark.getQuarterBPM()) for mark in measure.recurse().getElementsByClass(m21tempo.MetronomeMark)
+                     if mark.number and not mark.numberImplicit]
+            found = [qpm for qpm in found if qpm > 0]
+            if found and index not in at:
+                at[index] = found[-1] if index else found[0]
+                if not index and len(found) > 1:
+                    at[1] = found[-1]
+    opening = in_force = at.pop(0, 0)
+    changes: list[dict] = []
+    for index, qpm in sorted(at.items()):
+        if qpm != in_force:
+            in_force = qpm
+            changes.append({'at': index, 'token': f'4={qpm}'})
+    return opening, changes if len(changes) * 4 <= count else []
 
 
 def part_changes(part, key_header: str) -> list[dict]:

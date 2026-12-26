@@ -58,7 +58,7 @@ from .primitives import (
 # two alternatives, not a barline — see JianpuSection.repeats.
 _REPEAT_TOKENS = frozenset(('A{', '}', '|'))
 _REPEAT_OPEN_RE = re.compile(r'^R(?:[1-9][0-9]*)?\{$')
-_CHANGE_RE = re.compile(r'^(?:\d+/\d+|[16]=[A-G][#b]?)$')
+_CHANGE_RE = re.compile(r'^(?:\d+/\d+|[16]=[A-G][#b]?|4=[1-9]\d*)$')
 
 
 def jianpu_doc_to_dict(doc: JianpuDoc) -> dict:

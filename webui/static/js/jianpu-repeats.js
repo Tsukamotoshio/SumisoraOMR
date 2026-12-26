@@ -60,26 +60,41 @@ function shiftedWords(words, k, delta) {
   return emptyPairs(out) > emptyPairs(words) ? null : out;
 }
 
+/** What an entry of `changes` changes: 'meter', 'key' or 'tempo' (core/config.py has the same). */
+export const changeKind = ({ token }) => (token.startsWith('4=') ? 'tempo' : token.includes('=') ? 'key' : 'meter');
+
+/** Whether a change may stand before *measure*: not inside a repeat, nor between `}` and `A{`, which jianpu-ly takes as one. */
+export function mayChangeAt(section, measure) {
+  const words = (section.repeats || []).filter((w) => w.at < measure || (w.at === measure && w.token === '}'));
+  const open = words.reduce((n, w) => n + (w.token === '}' ? -1 : w.token.endsWith('{') ? 1 : 0), 0);
+  return open === 0 && !(section.repeats || []).some((w) => w.at === measure && w.token === 'A{');
+}
+
+/** *changes* with the tempo that takes over at *measure* set to *qpm*, or taken off (0). */
+export function withTempo(changes, measure, qpm) {
+  const rest = changes.filter((c) => c.at !== measure || changeKind(c) !== 'tempo');
+  return (qpm ? [...rest, { at: measure, token: `4=${qpm}` }] : rest).sort((a, b) => a.at - b.at);
+}
+
 /**
- * A section's meter and key changes likewise. A measure put in where one stands comes before it. Once a
+ * A section's meter, key and tempo changes likewise. A measure put in where one stands comes before it. Once a
  * measure is out, those left without a measure of their own, or changing nothing, go too.
  */
 function shiftedChanges(doc, { section, measure }, delta) {
   const { changes = [], time_sig: meter, measures } = doc.sections[section];
   if (delta > 0) return changes.map((c) => ({ ...c, at: c.at >= measure ? c.at + 1 : c.at }));
   const moved = changes.map((c) => ({ ...c, at: c.at > measure ? c.at - 1 : c.at }));
-  const isKey = (c) => c.token.includes('=');
-  const inForce = { false: String(meter).split(',')[0], true: doc.key_header };
+  const inForce = { meter: String(meter).split(',')[0], key: doc.key_header, tempo: `4=${doc.tempo}` };
   return moved.filter((c, i) => {
-    const later = moved.slice(i + 1).some((d) => d.at === c.at && isKey(d) === isKey(c));
-    if (later || c.at >= measures.length - 1 || inForce[isKey(c)] === c.token) return false;
-    inForce[isKey(c)] = c.token;
+    const later = moved.slice(i + 1).some((d) => d.at === c.at && changeKind(d) === changeKind(c));
+    if (later || c.at >= measures.length - 1 || inForce[changeKind(c)] === c.token) return false;
+    inForce[changeKind(c)] = c.token;
     return true;
   });
 }
 
 /**
- * True when taking *measure* out would leave a part opening with a meter or key change: that belongs
+ * True when taking *measure* out would leave a part opening with a change: that belongs
  * in its header then, where a pickup and the other parts have a say.
  */
 export function changeWouldOpen(section, measure) {
@@ -87,7 +102,7 @@ export function changeWouldOpen(section, measure) {
 }
 
 /**
- * Keeps the repeat marks, meters and keys on their notes when a measure goes in before (*delta* 1) or out at (-1) *at*. Call
+ * Keeps the repeat marks and changes on their notes when a measure goes in before (*delta* 1) or out at (-1) *at*. Call
  * it before the measures change. Returns the marks to put in place, or null when the measure cannot go.
  */
 export function shiftRepeats(doc, at, delta) {

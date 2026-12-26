@@ -18,7 +18,7 @@ import {
   edSlotsOf, edRenderCursor, edNormalizeCursor, edMoveCursor, edMoveCursorByMeasure, edSetInputMode, edInsertAtCursor, edSetInputAttrs,
   edInputOctave, edInputStep, edInputDot,
 } from './editor-input.js';
-import { edKeyPopOpen, edTimePopOpen, edClosePopovers } from './editor-header.js';
+import { edKeyPopOpen, edTimePopOpen, edClosePopovers, edOpenTempoPop } from './editor-header.js';
 import { edFocusPalette } from './editor-palette.js';
 
 /** 左右方向键移动选择，不改内容；到头了就不动。 */
@@ -103,6 +103,7 @@ const ED_ACTIONS = {
   // at：右键菜单带来的位置，按键事件没有它
   'insert-measure': (e) => edInsertMeasure(e.at),
   'delete-measure': (e) => edDeleteMeasure(e.at),
+  tempo: (e) => edOpenTempoPop(e.at.measure, e.box),
   'select-all': () => edSelectAll(),
   'measure-prev': (e) => edMoveByMeasure(-1, e.shiftKey),
   'measure-next': (e) => edMoveByMeasure(1, e.shiftKey),
@@ -158,10 +159,10 @@ function edOpenMenu(kind, at, x, y) {
       item.tabIndex = -1;
       item.setAttribute('role', 'menuitem');
       const key = document.createElement('kbd');
-      key.textContent = row.show;
+      key.textContent = row ? row.show : '';
       item.append(t(label || row.label), key);
       item.disabled = id === 'paste' && !edClipboard;
-      item.addEventListener('click', () => { edCloseMenu(); ED_ACTIONS[id]({ at }); });
+      item.addEventListener('click', () => { edCloseMenu(); ED_ACTIONS[id]({ at, box: { getBoundingClientRect: () => new DOMRect(x, y) } }); });
       menu.append(item);
     }
   });

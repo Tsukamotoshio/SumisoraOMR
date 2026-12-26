@@ -8,6 +8,7 @@ import pytest
 from core.notation.jianpu import build_jianpu_ly_text_from_doc
 from core.notation.jianpu.parser import JianpuParseError, parse_jianpu_ly_text
 from core.notation.jianpu.primitives import build_lyric_lines
+from core.notation.jianpu.render_json import jianpu_section_to_render_json
 
 GOLDEN_DIR = os.path.join(os.path.dirname(__file__), 'fixtures', 'golden')
 
@@ -109,6 +110,20 @@ def test_a_meter_and_a_key_may_change_inside_a_part():
     assert first.changes == [{'at': 1, 'token': '3/4'}, {'at': 1, 'token': '1=D'}] and second.changes == []
     assert first.meters() == ['4/4', '3/4', '3/4'] and first.keys('1=C') == ['1=C', '1=D', '1=D']
     assert [n.midi for n in first.measures[1]] == [62, 71, 73] and second.measures[0][0].midi == 60
+
+
+def test_the_tempo_may_change_inside_the_first_part():
+    body = '1=C\n4/4\n4=120\n1 2 3 4 |\n4=80\n1 2 3 4 |\n'
+    doc = parse_jianpu_ly_text(body)
+    assert doc.tempo == 120 and doc.sections[0].changes == [{'at': 1, 'token': '4=80'}]
+    assert doc.sections[0].meters() == ['4/4', '4/4'] and doc.sections[0].keys('1=C') == ['1=C', '1=C']
+    assert '\n4=80\n1 2 3 4 |' in build_jianpu_ly_text_from_doc(doc)
+    render = jianpu_section_to_render_json(doc.sections[0], doc.key_header, doc.tempo)
+    assert render['tempos'] == [{'start': 0, 'qpm': 120}, {'start': 4.0, 'qpm': 80}]
+    with pytest.raises(JianpuParseError):
+        parse_jianpu_ly_text(body + 'NextPart\n4/4\n1 2 3 4 |\n4=60\n1 2 3 4 |\n')
+    with pytest.raises(JianpuParseError):      # the first part's 4=80 is in force by then
+        parse_jianpu_ly_text(body + 'NextPart\n4/4\n1 2 3 4 |\n4=120\n1 2 3 4 |\n')
 
 
 @pytest.mark.parametrize('body', [
@@ -328,8 +343,8 @@ def test_golden_fixtures_get_non_none_midi_for_real_notes():
     assert checked_any_note, 'expected at least one real note across the golden fixture set'
 
 
-@pytest.mark.parametrize('join, change', [('', '4=80'), ('NextPart\n', '4=80'), ('NextPart\n', '1=D')])
-def test_a_new_tempo_or_a_part_in_its_own_key_is_refused(join, change):
+@pytest.mark.parametrize('join, change', [('NextPart\n', '4=80'), ('NextPart\n', '1=D')])
+def test_a_part_with_its_own_tempo_or_key_is_refused(join, change):
     # Taken silently, the later one became the whole score's on the next graphical edit.
     with pytest.raises(JianpuParseError):
         parse_jianpu_ly_text(f'1=C\n4=120\n4/4\n1 2 3 4 |\n{join}{change}\n4/4\n1 2 3 4 |\n')

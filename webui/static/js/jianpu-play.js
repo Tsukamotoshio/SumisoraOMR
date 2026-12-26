@@ -53,6 +53,19 @@ export function beatsOf(render) {
   });
 }
 
+/** Seconds from the start of the score to a place in quarters, going by *tempos* ({ start, qpm }, the first at 0). */
+function clockOf(tempos) {
+  let at = 0;
+  const legs = tempos.map(({ start, qpm }, i) => {
+    if (i) at += (start - tempos[i - 1].start) * 60 / tempos[i - 1].qpm;
+    return { start, at, sec: 60 / qpm };
+  });
+  return (q) => {
+    const leg = legs.findLast((l) => l.start <= q + 1e-6) || legs[0];
+    return leg.at + (q - leg.start) * leg.sec;
+  };
+}
+
 /**
  * 把 `renders`（每个 NextPart 分段一项）摊平成一条按时间排序的音符事件表。
  * 每个分段占一个 MIDI 通道，这样多声部同时发声不会互相掐断。
@@ -68,25 +81,25 @@ export function buildTimeline(renders) {
   const notes = [];
   const clicks = [];
   let duration = 0;
+  const [first = {}] = renders || [];
+  const secondsAt = clockOf(first.tempos && first.tempos.length ? first.tempos : [{ start: 0, qpm: 120 }]);   // 速度全曲共用，写在第一个声部
   (renders || []).forEach((render, sectionIdx) => {
-    const qpm = (render.tempos && render.tempos[0] && render.tempos[0].qpm) || 120;
-    const secPerQuarter = 60 / qpm;
     // 通道 0..15，跳过打击乐通道；分段多于 15 个时回绕（真实文件最多 3-4 个分段，
     // 回绕只是别让下标越界，不是正经的声部管理）。
     let ch = sectionIdx % 15;
     if (ch >= DRUM_CHANNEL) ch += 1;
     for (const n of render.notes || []) {
-      const t = n.start * secPerQuarter;
-      const dur = n.length * secPerQuarter;
+      const t = secondsAt(n.start);
+      const dur = secondsAt(n.start + n.length) - t;
       notes.push({ t, dur, pitch: n.pitch, ch, section: sectionIdx, note: n });
       duration = Math.max(duration, t + dur);
     }
     if (sectionIdx === 0) {      // 各声部的小节是对齐的，按第一个声部打拍子
       for (const beat of beatsOf(render)) {
-        clicks.push({ t: beat.at * secPerQuarter, dur: 0.05, pitch: beat.strong ? CLICK_STRONG : CLICK_WEAK, ch: DRUM_CHANNEL });
+        clicks.push({ t: secondsAt(beat.at), dur: 0.05, pitch: beat.strong ? CLICK_STRONG : CLICK_WEAK, ch: DRUM_CHANNEL });
       }
     }
-    duration = Math.max(duration, (render.totalLength || 0) * secPerQuarter);      // 末尾的休止也算，循环全曲时才接得上拍
+    duration = Math.max(duration, secondsAt(render.totalLength || 0));      // 末尾的休止也算，循环全曲时才接得上拍
   });
   notes.sort((a, b) => a.t - b.t);
   return { notes, duration, clicks };

@@ -44,9 +44,9 @@ Rejected, each confirmed by rendering rather than by reading a warning:
 **Articulations** (stage 7.3): ``primitives.ARTICULATIONS``, after the note
 they are printed over, each once.
 
-A meter or a key may change at a barline inside a part (stage 7.4); not inside a
-repeat. A tempo that changes, or a key that differs from part to part, is refused:
-the model holds one tempo, and one key all parts begin in.
+A meter, a key or the tempo may change at a barline inside a part (stage 7.4); not
+inside a repeat. The tempo is written in the first part, for all of them. A key that
+differs from part to part is refused: the model holds one key all parts begin in.
 
 **Tuplets** (stage 7.1), ``3[ q1 q1 q1 ]``, any number jianpu-ly takes. One has to
 end in the measure it began in, cannot hold another, and a mark goes after one of
@@ -80,7 +80,7 @@ from __future__ import annotations
 
 import re
 
-from ...config import JianpuDoc, JianpuNote, JianpuSection
+from ...config import JianpuDoc, JianpuNote, JianpuSection, change_kind
 from .primitives import (
     ARTICULATIONS,
     DYNAMIC_MARKS,
@@ -94,7 +94,7 @@ _NOTE_RE = re.compile(r"^([qsd]?)([#b]?)([0-7])('+|,+)?(\.?)$")
 _DASH_RE = re.compile(r"^([qsd]?)(-)(\.?)$")
 _TIMESIG_RE = re.compile(r"^(\d+)/(\d+)(?:,(\S+))?$")
 _KEY_RE = re.compile(r"^([16])=(\S+)$")
-_TEMPO_RE = re.compile(r"^4=(\d+)$")
+_TEMPO_RE = re.compile(r"^4=([1-9]\d*)$")
 _WHOLE_LINE_VALUE_RE = re.compile(r'^(title=|composer=)')
 # 歌词行：'L:' 非汉字段、'H:' 汉字段（两者的区别与 '_' 语义见 primitives.build_lyric_lines）
 _LYRIC_LINE_RE = re.compile(r'^([LH]):\s*(.*)$')
@@ -325,9 +325,9 @@ def parse_jianpu_ly_text(body: str) -> JianpuDoc:
     last_change: list[_Word] = []
 
     def record_change(word: _Word) -> None:
-        """A meter or key that takes over inside the current part."""
+        """A meter, key or tempo that takes over inside the current part."""
         if current_section is None or current_measure:
-            raise JianpuParseError('换拍号、换调只能写在小节线后面', word.line, word.col, word.text)
+            raise JianpuParseError('换拍号、换调、换速只能写在小节线后面', word.line, word.col, word.text)
         reject_unclosed_repeats(word)
         if ',' in word.text:
             raise JianpuParseError('中途换的拍号不能带弱起', word.line, word.col, word.text)
@@ -335,10 +335,10 @@ def parse_jianpu_ly_text(body: str) -> JianpuDoc:
         last_change[:] = [word]
 
     def reject_trailing_change() -> None:
-        """A meter or key at the end of a part has no measure to belong to."""
+        """A meter, key or tempo at the end of a part has no measure to belong to."""
         if current_section and any(c['at'] == len(current_section.measures) for c in current_section.changes):
             word = last_change[0]
-            raise JianpuParseError('换拍号、换调后面没有小节', word.line, word.col, word.text)
+            raise JianpuParseError('换拍号、换调、换速后面没有小节', word.line, word.col, word.text)
 
     def reject_unclosed_repeats(at: _Word | None) -> None:
         """A repeat left open at a section boundary or at the end of the file.
@@ -491,9 +491,12 @@ def parse_jianpu_ly_text(body: str) -> JianpuDoc:
             continue
         m = _TEMPO_RE.match(text)
         if m:
-            if int(m.group(1)) != tempo and has_music():
-                raise JianpuParseError('图形编辑还不支持中途换速，请在文本里修改', word.line, word.col, word.text)
-            tempo = int(m.group(1))
+            if not has_music():
+                tempo = int(m.group(1))
+            elif len(sections) == 1 and current_section is not None:
+                record_change(word)
+            elif int(m.group(1)) != tempo or any(change_kind(c['token']) == 'tempo' for c in sections[0].changes):
+                raise JianpuParseError('速度对所有声部有效，只写在第一个声部里', word.line, word.col, word.text)
             continue
         m = _TIMESIG_RE.match(text)
         if m:

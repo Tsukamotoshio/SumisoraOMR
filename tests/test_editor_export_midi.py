@@ -32,6 +32,12 @@ def test_it_goes_to_output_under_the_name_of_the_exported_pdf(service, tmp_path)
     assert mark.number == 90
 
 
+def test_a_tempo_that_takes_over_is_exported(service, tmp_path):
+    r = service.export_midi('1=C\n4/4\n4=90\n\n1 2 3 4 |\n4=60\n1 2 3 4 |\nNextPart\n4/4\n1 2 3 4 | 1 2 3 4 |\n')
+    marks = _parts(r['dest'])[0].metronomeMarkBoundaries()
+    assert [(float(start), mark.number) for start, _, mark in marks] == [(0, 90), (4, 60)]
+
+
 def test_the_music_after_a_time_signature_change_follows_on(service, tmp_path):
     assert service.export_midi('1=C\n4/4\n\n1 - 3 - |\n3/4\n5 6 7 |\n\nNextPart\n4/4\n1, - - - |\n3/4\n1, - - |\n')['ok']
     upper, lower = _notes(tmp_path / 'song_jianpu.mid')

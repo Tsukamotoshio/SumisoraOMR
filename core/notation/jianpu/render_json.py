@@ -14,6 +14,7 @@ import re
 from fractions import Fraction
 from typing import TYPE_CHECKING
 
+from ...config import change_kind
 from .primitives import (
     jianpu_token_shape,
     key_header_tonic_semitone,
@@ -315,11 +316,11 @@ def jianpu_section_to_render_json(
     a long rest, so the second case is common.
 
     *tempo* is the document-level quarter-notes-per-minute (``JianpuDoc.tempo``);
-    0 or absent means the file declared none. It is emitted as a ``tempos``
-    entry — unused by the visual render, but it is what turns the otherwise
-    unitless quarter-note ``start``/``length`` values into wall-clock seconds
+    0 or absent means the file declared none. It opens ``tempos``, which
+    turns the otherwise unitless quarter-note ``start``/``length`` values into wall-clock seconds
     for playback (阶段4.1). ``DEFAULT_PLAYBACK_TEMPO`` stands in when the file
     has none, matching what jianpu-ly itself assumes for a header-less score.
+    Tempos that take over later are in the first part's entry only.
     """
     notes: list[dict] = []
     slots: list[dict] = []
@@ -421,9 +422,11 @@ def jianpu_section_to_render_json(
 
     keys: list[tuple[float, str]] = [(0, key_header)]
     meters: list[tuple[float, str]] = [(0, section.time_sig)]
+    tempos: list[tuple[float, str]] = [(0, f'4={tempo if tempo > 0 else DEFAULT_PLAYBACK_TEMPO}')]
+    changing = {'key': keys, 'meter': meters, 'tempo': tempos}
     for change in section.changes:
         if change['at'] < len(begins):
-            (keys if '=' in change['token'] else meters).append((begins[change['at']], change['token']))
+            changing[change_kind(change['token'])].append((begins[change['at']], change['token']))
     out: dict = {
         'notes': notes,
         'slots': slots,
@@ -449,7 +452,7 @@ def jianpu_section_to_render_json(
         'timeSignatures': [
             {'start': start, 'numerator': numerator, 'denominator': denominator}
             for start, meter in meters for numerator, denominator in [_parse_time_sig(meter)]],
-        'tempos': [{'start': 0, 'qpm': tempo if tempo > 0 else DEFAULT_PLAYBACK_TEMPO}],
+        'tempos': [{'start': start, 'qpm': int(token[2:])} for start, token in tempos],
     }
     # A declared pickup: jianpu-ly counts the beats of the first measure back
     # from where a full bar would end, so beams there group as they do in the

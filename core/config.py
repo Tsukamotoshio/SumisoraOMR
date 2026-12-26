@@ -178,6 +178,11 @@ class JianpuNote:
         return length * tuplet_fit(self.tuplet) / self.tuplet if self.tuplet else length
 
 
+def change_kind(token: str) -> str:
+    """What an entry of ``JianpuSection.changes`` changes: 'meter', 'key' or 'tempo'."""
+    return 'tempo' if token.startswith('4=') else 'key' if '=' in token else 'meter'
+
+
 @dataclass
 class JianpuSection:
     """One part of a jianpu-ly document: what stands between two ``NextPart``.
@@ -200,12 +205,13 @@ class JianpuSection:
     # Both stay (6.2c): most repeats OMR recognises print no opening ``|:``,
     # which the body syntax cannot leave out.
     repeats: list[dict] = field(default_factory=list)
-    # The meters and keys that take over on the way (stage 7.4), pinned to
-    # measures like ``repeats``: ``{'at': 8, 'token': '3/4'}``, ``'1=D'``.
+    # The meters, keys and tempos that take over on the way (stage 7.4), pinned to
+    # measures like ``repeats``: ``{'at': 8, 'token': '3/4'}``, ``'1=D'``, ``'4=80'``.
+    # A tempo holds for all parts, and only the first part has them.
     changes: list[dict] = field(default_factory=list)
 
-    def _in_force(self, first: str, is_key: bool) -> list[str]:
-        taking_over = {c['at']: c['token'] for c in self.changes if ('=' in c['token']) == is_key}
+    def _in_force(self, first: str, kind: str) -> list[str]:
+        taking_over = {c['at']: c['token'] for c in self.changes if change_kind(c['token']) == kind}
         out: list[str] = []
         for index in range(len(self.measures)):
             first = taking_over.get(index, first)
@@ -214,11 +220,11 @@ class JianpuSection:
 
     def meters(self) -> list[str]:
         """The time signature each measure is in."""
-        return self._in_force(self.time_sig, False)
+        return self._in_force(self.time_sig, 'meter')
 
     def keys(self, key_header: str) -> list[str]:
         """The key each measure is in, *key_header* being the document's."""
-        return self._in_force(key_header, True)
+        return self._in_force(key_header, 'key')
 
 
 @dataclass

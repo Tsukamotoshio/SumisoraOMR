@@ -70,7 +70,7 @@ export const SHORTCUT_GROUPS = ['select', 'input', 'measure', 'general'];
 /**
  * The score's context menu (stage 8.4): groups of the actions above, so an item and its key cannot differ.
  * `note`: on a selectable note; `measure`: on a rest or a dash, or while entering notes. `label` where the
- * help's wording is too long for a menu.
+ * help's wording is too long for a menu, or there is no key (`tempo`).
  */
 export const CONTEXT_MENU = {
   note: [
@@ -78,11 +78,11 @@ export const CONTEXT_MENU = {
     [{ id: 'sharp' }, { id: 'flat' }, { id: 'natural' }, { id: 'octave-up' }, { id: 'octave-down' }],
     [{ id: 'palette', label: 'w.ed.menu.marks' }, { id: 'lyrics', label: 'w.ed.menu.lyrics' }],
     [{ id: 'cut', label: 'w.ed.menu.cut' }, { id: 'copy', label: 'w.ed.menu.copy' }, { id: 'paste', label: 'w.ed.menu.paste' }, { id: 'delete-note' }],
-    [{ id: 'insert-measure' }, { id: 'delete-measure' }],
+    [{ id: 'insert-measure' }, { id: 'delete-measure' }, { id: 'tempo', label: 'w.ed.menu.tempo' }],
   ],
   measure: [
     [{ id: 'paste', label: 'w.ed.menu.paste' }],
-    [{ id: 'insert-measure' }, { id: 'delete-measure' }],
+    [{ id: 'insert-measure' }, { id: 'delete-measure' }, { id: 'tempo', label: 'w.ed.menu.tempo' }],
   ],
 };
 

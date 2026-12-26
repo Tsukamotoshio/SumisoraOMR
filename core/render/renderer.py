@@ -19,6 +19,7 @@ from ..notation.jianpu import (
     build_jianpu_ly_text,
     choose_measures_per_line,
     get_duration_render,
+    score_tempos,
     strip_grace_notes,
 )
 from .drawn_pdf import render_drawn_pdf
@@ -142,9 +143,10 @@ def render_midi_from_renders(renders: list[dict], midi_path: Path) -> bool:
     from music21 import note as m21note, stream, tempo as m21tempo
 
     score = stream.Score()
-    for render in renders:
+    for index, render in enumerate(renders):
         part = stream.Part()
-        part.insert(0, m21tempo.MetronomeMark(number=render['tempos'][0]['qpm']))
+        for mark in render['tempos'] if index == 0 else ():
+            part.insert(mark['start'], m21tempo.MetronomeMark(number=mark['qpm']))
         score.insert(0, part)
         for entry in render['notes']:
             note = m21note.Note(entry['pitch'], quarterLength=entry['length'])
@@ -977,14 +979,7 @@ def generate_jianpu_pdf_from_mxl(
                 composer = _raw_composer
 
         # Extract tempo from score if not pre-supplied.
-        if tempo_bpm <= 0:
-            try:
-                from music21 import tempo as m21tempo
-                _tempos = list(source_score.flatten().getElementsByClass(m21tempo.MetronomeMark))
-                if _tempos:
-                    tempo_bpm = int(round(_tempos[0].number))
-            except Exception:
-                pass
+        tempo_bpm = tempo_bpm or score_tempos(source_score)[0]
 
         # 装饰音只留在 MusicXML 里（存档给移调器、五线谱渲染用），简谱和 MIDI 都不要：
         # - 简谱没有装饰音记法，留着会被当成普通音符排进小节、把后面的音挤出节拍；

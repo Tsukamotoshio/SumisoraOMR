@@ -28,7 +28,7 @@ const ANACRUSIS_UNITS = {
 const NOTE_RE = /^([qsd]?)([#b]?)([0-7])('+|,+)?(\.?)$/;
 const DASH_RE = /^([qsd]?)(-)(\.?)$/;
 const TIMESIG_RE = /^(\d+)\/(\d+)(?:,(\S+))?$/;
-const HEADER_LINE_RE = /^(title=.*|composer=.*|1=\S+|6=\S+|4=\d+)$/;
+const HEADER_LINE_RE = /^(title=.*|composer=.*|1=\S+|6=\S+|4=[1-9]\d*)$/;
 
 // LilyPond 的全部 22 个绝对力度记号——打包的 LilyPond 2.24.4 里
 // ly/dynamic-scripts-init.ly 定义的 AbsoluteDynamicEvent，一个不多一个不少。

@@ -24,7 +24,7 @@
 'use strict';
 
 import { ARTICULATIONS, DYNAMIC_MARKS } from './jianpu-lint.js';
-import { changeWouldOpen, headerRepeats, putRepeats, shiftRepeats } from './jianpu-repeats.js';
+import { changeKind, changeWouldOpen, headerRepeats, putRepeats, shiftRepeats } from './jianpu-repeats.js';
 import { slurFixes, wholeSlurs } from './jianpu-slurs.js';
 import { cutNotes, quarters, restFor, tupletAt, withTupletRests } from './jianpu-tuplets.js';
 
@@ -332,7 +332,7 @@ export function barQuarterLength(timeSig) {
 
 /** The time signature *measure* of a section is in. */
 export function meterAt(section, measure) {
-  const before = (section.changes || []).filter((c) => c.at <= measure && !c.token.includes('='));
+  const before = (section.changes || []).filter((c) => c.at <= measure && changeKind(c) === 'meter');
   return before.length ? before[before.length - 1].token : section.time_sig;
 }
 
@@ -490,6 +490,13 @@ export function applyCommand(doc, cmd) {
       if (before.every((v) => v === cmd.value)) return null;   // 没变就不入栈
       sections.forEach((sec) => { sec.time_sig = cmd.value; });
       return { type: 'restore_time_sigs', values: before };
+    }
+    case 'set_changes': {
+      const section = sectionOf(doc, cmd.at);
+      const before = section && (section.changes || []);
+      if (!section || JSON.stringify(before) === JSON.stringify(cmd.value)) return null;
+      section.changes = cmd.value;
+      return { type: 'set_changes', at: cmd.at, value: before };
     }
     case 'restore_time_sigs': {
       // 自反：逐段放回，同时把当前值收起来当作新的逆。

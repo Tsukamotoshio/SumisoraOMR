@@ -212,3 +212,11 @@ test('a loop repeats without a gap, and the position runs through it each time',
   assert.ok(positions.filter((p, i) => i && p < positions[i - 1]).length >= 2, 'back to the start at each pass');
   assert.ok(player.isPlaying, 'it does not end by itself');
 });
+
+test('a tempo that takes over changes the clock from there on, in every part', () => {
+  const tempos = [{ start: 0, qpm: 120 }, { start: 4, qpm: 60 }];
+  const notes = [{ start: 2, length: 4, pitch: 60 }, { start: 6, length: 1, pitch: 62 }];
+  const { notes: out, duration } = buildTimeline([{ notes, tempos, totalLength: 8 }, { notes: [notes[1]], tempos: [{ start: 0, qpm: 120 }] }]);
+  assert.deepEqual(out.map((n) => [n.t, n.dur]), [[1, 3], [4, 1], [4, 1]]);
+  assert.equal(duration, 6);
+});

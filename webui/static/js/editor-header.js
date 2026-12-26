@@ -6,10 +6,12 @@ import { barNumber } from './jianpu-status.js';
 import {
   KEY_TONICS, TIME_SIG_DENOMINATORS, formatKeyHeader, formatTimeSig, parseKeyHeader, parseTimeSig,
 } from './jianpu-edit.js';
+import { changeKind, mayChangeAt, withTempo } from './jianpu-repeats.js';
 import { ed } from './editor-state.js';
 import { edSyncZoomUI } from './editor-score.js';
 import { edBars, edSay, edSyncFollowers } from './editor-status.js';
 import { edFocusedRef, edPushModel, edConfirmFirstEdit } from './editor-edit.js';
+import { edSlotsOf } from './editor-input.js';
 import { edPaletteOpen } from './editor-palette.js';
 
 // ── 表头字段编辑（阶段5.6b-1）────────────────────────────────────────────────
@@ -217,7 +219,56 @@ function edCloseTimePop() {
   $('ed-timepop').classList.add('hidden');
 }
 
+// ── 曲中换速 ─────────────────────────────────────────────────────────────────
+// 点谱面上印出的速度，或在右键菜单里选「从这一小节起换速」。清空就是去掉。
+
+let edTempoAt = null;      // 浮层开着时：改的是哪一小节起的速度
+
+function edCloseTempoPop() {
+  edTempoAt = null;
+  $('ed-tempopop').classList.add('hidden');
+}
+
+/** Opens the tempo that takes over at *measure*, for the whole score, below *target*. */
+export function edOpenTempoPop(measure, target) {
+  if (!ed.doc) return;
+  edClosePopovers();
+  if (measure === 0) { edOpenHdrPop(target, 'ed-hdr-tempo'); return; }
+  const [first] = ed.doc.sections;
+  if (measure >= first.measures.length || !mayChangeAt(first, measure)) { toast(t('w.ed.no_change_here')); return; }
+  const now = (first.changes || []).find((c) => c.at === measure && changeKind(c) === 'tempo');
+  $('ed-tempopop-label').textContent = t('w.ed.tempo_from', { n: barNumber(measure, edBars(0)) });
+  const input = $('ed-tempopop-qpm');
+  input.value = now ? now.token.slice(2) : '';
+  edPositionPopover($('ed-tempopop'), target);
+  edTempoAt = measure;
+  input.focus();
+  input.select();
+}
+
+async function edCommitTempo() {
+  const measure = edTempoAt;
+  const { value, validity } = $('ed-tempopop-qpm');
+  if (measure === null || !ed.history) return;
+  edCloseTempoPop();
+  if (!validity.valid || !await edConfirmFirstEdit()) return;
+  const changes = withTempo(ed.doc.sections[0].changes || [], measure, Number(value));
+  if (!ed.history.do({ type: 'set_changes', at: { section: 0 }, value: changes })) return;
+  await edPushModel(edFocusedRef(), ed.selection ? ed.selection.focus : 0);
+}
+
+$('ed-tempopop-qpm').addEventListener('change', edCommitTempo);
+$('ed-tempopop').addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter' && e.key !== 'Escape') return;
+  e.preventDefault();
+  e.stopPropagation();
+  if (e.key === 'Escape') edTempoAt = null;      // 失焦会触发 change：先让它不作数
+  document.activeElement.blur();
+  edCloseTempoPop();
+});
+
 export function edClosePopovers() {
+  edCloseTempoPop();
   edCloseKeyPop();
   edCloseTimePop();
   edCloseHdrPop();
@@ -262,6 +313,14 @@ $('ed-gr-container').addEventListener('click', (e) => {
     if (!wasOpen) edOpenHdrPop(header, header.getAttribute('data-header') === 'composer' ? 'ed-hdr-composer' : 'ed-hdr-title');
     return;
   }
+  const tempo = e.target.closest ? e.target.closest('[data-tempo]') : null;
+  if (tempo) {
+    e.stopPropagation();
+    const start = Number(tempo.getAttribute('data-tempo'));
+    const slot = edSlotsOf(0).find((s) => Math.abs(s.start - start) < 1e-6);
+    if (slot) edOpenTempoPop(slot.ref.measure, tempo);
+    return;
+  }
   const hit = e.target.closest ? e.target.closest('[data-signature]') : null;
   if (!hit) return;
   e.stopPropagation();   // 别让它冒泡成"点空白处取消选择"
@@ -275,8 +334,8 @@ $('ed-gr-container').addEventListener('click', (e) => {
 });
 
 document.addEventListener('click', (e) => {
-  if (!edKeyPopOpen && !edTimePopOpen && !edHdrPopOpen) return;
+  if (!edKeyPopOpen && !edTimePopOpen && !edHdrPopOpen && edTempoAt === null) return;
   // 表头浮层的开关按钮自己会 toggle，别让这里抢在前头把它关掉又打开。
-  if (e.target.closest && e.target.closest('#ed-keypop, #ed-timepop, #ed-hdrpop, #ed-gr-hdr')) return;
+  if (e.target.closest && e.target.closest('#ed-keypop, #ed-timepop, #ed-hdrpop, #ed-tempopop, #ed-gr-hdr, #ed-menu')) return;
   edClosePopovers();
 });

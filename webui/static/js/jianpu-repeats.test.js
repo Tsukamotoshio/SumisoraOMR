@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EditHistory } from './jianpu-edit.js';
-import { hasEnding, hasRepeat, headerRepeats, withEnding, withRepeat } from './jianpu-repeats.js';
+import { hasEnding, hasRepeat, headerRepeats, mayChangeAt, withEnding, withRepeat, withTempo } from './jianpu-repeats.js';
 
 const note = (symbol) => ({ symbol, is_rest: false, duration: 4 });
 const section = (n, over = {}) => ({ time_sig: '4/4', measures: Array.from({ length: n }, (_, i) => [note(String(i + 1))]), ...over });
@@ -70,6 +70,22 @@ test('meters and keys stay on their measures', () => {
   assert.equal(changesAfter('delete_measure', 4, [{ at: 4, token: '3/4' }]), '');
   const doc = { key_header: '1=C', ...docOf('', section(5, { changes: [{ at: 1, token: '3/4' }] })) };
   assert.equal(new EditHistory(doc).do({ type: 'delete_measure', at: { section: 0, measure: 0 } }), false, 'a part cannot open with a change');
+});
+
+test('a tempo is set, replaced and taken off, and not inside a repeat', () => {
+  const key = { at: 2, token: '1=D' };
+  const set = withTempo([key], 2, 80);
+  assert.deepEqual(set, [key, { at: 2, token: '4=80' }]);
+  assert.deepEqual(withTempo(set, 2, 96), [key, { at: 2, token: '4=96' }]);
+  assert.deepEqual(withTempo(set, 2, 0), [key]);
+  const repeats = [{ at: 1, token: 'R{' }, { at: 3, token: '}' }, { at: 3, token: 'A{' }, { at: 4, token: '|' }, { at: 5, token: '}' }];
+  assert.deepEqual([0, 1, 2, 3, 4, 5].map((m) => mayChangeAt({ repeats }, m)), [true, true, false, false, false, true]);
+  const doc = { key_header: '1=C', tempo: 120, ...docOf('', section(5, {})) };
+  const history = new EditHistory(doc);
+  assert.ok(history.do({ type: 'set_changes', at: { section: 0 }, value: set }));
+  assert.equal(history.do({ type: 'set_changes', at: { section: 0 }, value: set }), false);
+  history.undo();
+  assert.deepEqual(doc.sections[0].changes, []);
 });
 
 test('the repeat words of the text move too, and no pair is left empty', () => {

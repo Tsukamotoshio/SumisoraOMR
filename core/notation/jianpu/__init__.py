@@ -46,6 +46,7 @@ from .extract import (
     extract_jianpu_measures,
     extract_strict_jianpu_measures,
     part_changes,
+    score_tempos,
     strip_grace_notes,
 )
 
@@ -184,7 +185,7 @@ def _section_measure_lines(section: 'JianpuSection') -> list[str]:
     Which is why the barline after a measure is decided by looking at the
     *next* boundary rather than the current one.
 
-    A meter or key that takes over stands on a line of its own.
+    A meter, key or tempo that takes over stands on a line of its own.
     """
     by_boundary: dict[int, list[str]] = {}
     for item in section.repeats:
@@ -264,8 +265,8 @@ def build_jianpu_ly_text(score, title: str, use_strict_timing: bool = False,
                           _return_groups: bool = False):
     """Build jianpu-ly plain-text for all parts in the score.
 
-    A meter that changes inside a part and a key that does are written where they
-    take over (stage 7.4). Not with *use_strict_timing*: that path cuts the notes
+    A meter, a key or a tempo that changes inside a part is written where it
+    takes over (stage 7.4). Not with *use_strict_timing*: that path cuts the notes
     into bars of the first meter without looking at the score's own measures.
 
     For single-part scores the output is identical to the previous behaviour,
@@ -288,14 +289,8 @@ def build_jianpu_ly_text(score, title: str, use_strict_timing: bool = False,
     """
     key_tonic_semitone, key_header_line = _get_score_key_tonic(score)
 
-    if tempo <= 0:
-        try:
-            from music21 import tempo as m21tempo
-            tempos = list(score.flatten().getElementsByClass(m21tempo.MetronomeMark))
-            if tempos:
-                tempo = int(round(tempos[0].number))
-        except Exception:
-            pass
+    opening_tempo, tempo_changes = score_tempos(score)
+    tempo = tempo or opening_tempo
 
     # ── One section per part, or per voice of a part ──────────────────────────
     _parts = list(score.parts) if score.parts else []
@@ -313,6 +308,8 @@ def build_jianpu_ly_text(score, title: str, use_strict_timing: bool = False,
             changes = part_changes(part, key_header_line) if part is not None else []
             measures, time_sig = extract_jianpu_measures(
                 score, key_tonic_semitone, _part=part, changes=changes, **voice)
+            if not _sections:
+                changes = sorted(changes + tempo_changes, key=lambda change: change['at'])
         _time_sig = _time_sig or time_sig
         if measures:
             _sections.append(JianpuSection(
