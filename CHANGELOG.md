@@ -38,6 +38,9 @@ editor that works on the score itself arrives as an experimental option.
   PDF. This uses the installed Microsoft Edge.
 
 ### Fixed
+- **HOMR on the GPU could fail a file with "cannot convert float NaN to
+  integer"** although the notes were read correctly: the position it notes down
+  for each symbol overflowed. Such a position is now left out.
 - **Lyrics slipped onto the wrong notes after a held note**, which used up a
   syllable for every dash. A Chinese verse with an unsung note in it is no
   longer dropped whole.
