@@ -27,8 +27,17 @@ export const edPvView = new PdfView($('ed-pv-canvas'), $('ed-pv-stage'), null);
 export const edRefView = new PdfView($('ed-ref-canvas'), $('ed-ref-stage'), null);
 export let edLoaded = false;
 
+let edWantGraphical = false;
+
+/** The experimental graphical editor on or off, from the next score opened on: the one open keeps what it has. */
+export function edSetGraphical(on) {
+  edWantGraphical = on;
+}
+
 export function edApplyLoad(r) {
   edLoaded = true;
+  ed.graphical = edWantGraphical;
+  $('page-editor').classList.toggle('text-only', !ed.graphical);
   edLoadedPath = r.path;
   $('ed-name').textContent = r.name;
   $('ed-hint').textContent = '';
@@ -208,8 +217,9 @@ async function edExportAsDrawn() {
   }
 }
 
-/** The toast button that does it -- for the file open now: the toast may outlive that file. */
+/** The toast button that does it -- for the file open now: the toast may outlive that file. None in the text editor. */
 function edDrawnExportAction() {
+  if (!ed.graphical) return null;
   const gen = ed.loadGen;
   return { label: t('w.ed.export_as_drawn'), onClick: () => { if (gen === ed.loadGen) edExportAsDrawn(); } };
 }

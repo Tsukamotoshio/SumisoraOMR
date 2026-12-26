@@ -1,6 +1,6 @@
 # gui/settings.py — Lightweight persistence for GUI user preferences.
 #
-# Stores small UI preferences (currently just the chosen language) as JSON next
+# Stores small UI preferences (the chosen language, the graphical-editor switch) as JSON next
 # to the other app-data files in app_base_dir(). Mirrors the conversion-history
 # helpers in core/utils.py: best-effort, never raises on read/write failure.
 
@@ -46,4 +46,16 @@ def set_saved_language(language: str) -> None:
     """Persist the chosen language, preserving any other saved preferences."""
     settings = load_ui_settings()
     settings['language'] = language
+    save_ui_settings(settings)
+
+
+def get_graphical_editor() -> bool:
+    """Whether the experimental graphical jianpu editor is switched on (off unless chosen)."""
+    return load_ui_settings().get('graphical_editor') is True
+
+
+def set_graphical_editor(on: bool) -> None:
+    """Persist the graphical-editor switch, preserving any other saved preferences."""
+    settings = load_ui_settings()
+    settings['graphical_editor'] = bool(on)
     save_ui_settings(settings)

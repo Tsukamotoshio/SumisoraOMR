@@ -70,7 +70,13 @@ class Bridge:
 
     def app_info(self) -> dict:
         from core.config import APP_VERSION
-        return {'version': APP_VERSION}
+        from gui.settings import get_graphical_editor
+        return {'version': APP_VERSION, 'graphical_editor': get_graphical_editor()}
+
+    def settings_set_graphical_editor(self, on: bool) -> None:
+        """Persist the experimental graphical-editor switch of the about page."""
+        from gui.settings import set_graphical_editor
+        set_graphical_editor(on)
 
     # ── i18n ─────────────────────────────────────────────────────────────────
     def i18n_catalog(self) -> dict:

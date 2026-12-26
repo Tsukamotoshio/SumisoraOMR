@@ -20,6 +20,7 @@ import './convert.js';
 // 已改为运行时注册）。core.js 不再 import 本文件后，它就没有任何导入者了——
 // 必须在此显式引入，否则其顶层的按钮事件监听（audio-notedigger 等）永远不会注册。
 import './notedigger.js';
+import { edSetGraphical } from './editor.js';
 import { edSyncStatus } from './editor-status.js';
 
 // ═══ 主题 ════════════════════════════════════════════════════════════════════
@@ -114,6 +115,11 @@ $('about-diag').addEventListener('click', async () => {
   }
 });
 
+$('about-graphical').addEventListener('change', (e) => {
+  edSetGraphical(e.target.checked);
+  api().settings_set_graphical_editor(e.target.checked);
+});
+
 // ═══ 语言切换 ════════════════════════════════════════════════════════════════
 function rerenderDynamic() {
   // 语言切换后重刷所有由 JS 渲染的动态区域（列表/计数/占位/模型状态）
@@ -145,6 +151,8 @@ window.addEventListener('pywebviewready', async () => {
   api().app_info().then((info) => {
     $('ver').textContent = 'v' + (info.version || '');
     $('about-ver').textContent = 'v' + (info.version || '');
+    $('about-graphical').checked = info.graphical_editor;
+    edSetGraphical(info.graphical_editor);
   });
   initFileTray();
   refreshModels();

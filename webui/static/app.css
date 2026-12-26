@@ -402,6 +402,14 @@ button { font-family: inherit; cursor: default; }
 .content.editor > .edtext { grid-area: text; }
 .content.editor.side-off { grid-template-columns: minmax(0,1fr); grid-template-areas: "main" "text"; }
 .content.editor.side-off > .edside { display: none; }
+.content.editor.text-only { grid-template-columns: repeat(2, minmax(0,1fr)); grid-template-rows: max-content minmax(0,1fr); grid-template-areas: "side main" "side text"; }
+.content.editor.text-only.side-off { grid-template-columns: minmax(0,1fr); grid-template-areas: "main" "text"; }
+/* 没开图形编辑器：左边参考与预览，右边一直展开的文本 */
+.text-only :is(#ed-gr-stage, #ed-text-toggle, #ed-selinfo, #ed-keys) { display: none; }
+.text-only > .edmain > .toolrow { border-bottom: 0; }
+.text-only > .edtext > .edtext-head { justify-content: flex-end; }
+.content.text-only > .edtext > .ed-body { display: flex; flex: 1; height: auto; }
+.content.text-only > .edtext > .ed-status { display: flex; }
 .edside .drawer-close { display: none; }   /* 只在窄屏抽屉里出现（宽屏下用主画布上的开关） */
 .chipbtn[aria-pressed="true"] { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 40%, var(--border)); }
 .edtext > .edtext-head { padding: 6px 10px; }
@@ -668,6 +676,7 @@ pre.license {
      挤小（.card 的 min-height: 0 允许它缩）。 */
   .content.editor, .content.editor.side-off { position: relative; grid-template-columns: minmax(0,1fr);
     grid-template-rows: minmax(0,1fr) max-content; grid-template-areas: "main" "text"; }
+  .content.editor.text-only, .content.editor.text-only.side-off { grid-template-columns: minmax(0,1fr); grid-template-rows: max-content minmax(0,1fr); grid-template-areas: "main" "text"; }
   .content.editor > .edside, .content.editor.side-off > .edside {
     display: flex; grid-area: auto; position: absolute; top: 16px; right: 16px; bottom: 16px; z-index: 20;
     width: min(440px, calc(100% - 64px)); box-shadow: 0 12px 40px rgba(0,0,0,.28);

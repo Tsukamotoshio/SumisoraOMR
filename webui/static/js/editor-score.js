@@ -170,6 +170,7 @@ function edRefitPage() {
  */
 export async function edPageBreaks(text) {
   const none = { lines: null, pages: null };
+  if (!ed.graphical) return none;
   let host = null;
   try {
     let renders = ed.drawnText === text ? edRenders : null;
@@ -467,7 +468,7 @@ export let edGraphicalTimer = null;
 export const edHeaderMarks = () => (ed.doc ? headerRepeats(ed.doc) : null);
 
 export function edScheduleGraphicalRender() {
-  if (!edLoaded) return;
+  if (!edLoaded || !ed.graphical) return;
   if (!edEditorVisible()) {
     ed.graphicalStale = true;  // 当前看不见，不浪费一次桥调用；露面时再补
     return;
@@ -481,7 +482,7 @@ export function edScheduleGraphicalRender() {
 // 这时把整张谱擦掉换成红字是最难受的交互。保留上一版可见内容，让阶段1 的实时校验
 // 层（波浪线 + toast）去负责告诉用户哪里有错，各司其职。
 export async function edRenderGraphical({ quiet = false } = {}) {
-  if (!edLoaded) return;
+  if (!edLoaded || !ed.graphical) return;
   const ph = $('ed-gr-ph');
   const seq = ++ed.graphicalSeq;
   ed.graphicalStale = false;

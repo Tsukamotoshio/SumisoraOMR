@@ -3,6 +3,8 @@
 'use strict';
 
 export const ed = {
+  graphical: false,       // 这份谱用不用图形编辑器；打开时按设置定下，中途不变
+
   doc: null,              // 常驻模型（由桥送来，事实源）
   history: null,          // 该模型上的撤销/重做栈
   selection: null,        // { section, anchor, focus }（下标闭区间，anchor 可大可小）

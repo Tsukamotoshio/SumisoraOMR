@@ -258,6 +258,11 @@ WEBUI_STRINGS: dict[str, dict[str, str]] = {
                          "en": "Staff Notation Recognition & Jianpu Generation Tool"},
     "w.about.author": {"zh": "作者", "en": "Author"},
     "w.about.homepage": {"zh": "项目主页", "en": "Project Homepage"},
+    "w.about.experimental": {"zh": "实验性功能", "en": "Experimental"},
+    "w.about.graphical": {"zh": "图形简谱编辑器", "en": "Graphical jianpu editor"},
+    "w.about.graphical_hint": {"zh": "直接在谱面上改音符、记号和歌词。关闭时使用文本编辑器。重新打开简谱后生效。",
+                               "en": "Edit notes, marks and lyrics on the score itself. When off, the text editor is used. "
+                                     "Takes effect the next time a score is opened."},
     "w.about.license": {"zh": "开源许可证 (AGPL-3.0)", "en": "Open Source License (AGPL-3.0)"},
     "w.about.license_text": {
         "zh": (

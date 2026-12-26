@@ -152,6 +152,25 @@ This file provides license and attribution notices for third-party components di
   directory. This product is AGPL-3.0; GPL-3.0 §13 and AGPL-3.0 §13 are the
   mutual clauses that permit the two to be combined.
 
+## JianpuRender
+- Version: fork submodule pinned at `90a6d85`
+- License: Apache-2.0
+- Copyright: © 2025 flufy3d
+- Upstream (original): <https://github.com/flufy3d/JianpuRender>
+- Fork used by this project: <https://github.com/Tsukamotoshio/JianpuRender>
+- Note: Draws the score in the graphical jianpu editor, and the PDF printed when
+  LilyPond cannot engrave one. Modified for this project; vendored as a git
+  submodule under `webui/static/vendor/jianpu-render/`, whose license text ships
+  in that directory.
+
+## Score fonts
+- Files: `webui/static/fonts/`, unaltered copies of the fonts bundled with
+  LilyPond 2.24.4
+- C059 and Nimbus Sans (URW base35 fonts, © URW++): AGPL-3.0 with a
+  document-embedding exemption, see `LICENSE-urw-base35-fonts.txt` there
+- Emmentaler (© the LilyPond developers): GPL with a font exception, see
+  `LICENSE-emmentaler.txt` there
+
 ## pdf.js
 - Version: `6.3.289`
 - License: Apache-2.0

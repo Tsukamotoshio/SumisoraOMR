@@ -7,6 +7,48 @@ All notable changes to SumisoraOMR are documented here. Format follows
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-26
+
+Jianpu output now keeps much more of the staff score — triplets, slurs,
+dynamics, articulations, endings, lyrics and mid-score changes — and a graphical
+editor that works on the score itself arrives as an experimental option.
+
+### Added
+- **Graphical jianpu editor (experimental, off by default).** Switched on under
+  About → Experimental, from the next score opened. Notes are selected and
+  edited on the drawn score with the keyboard, a context menu and a palette of
+  marks; lyrics are typed under the notes; title, key, meter and tempo are
+  changed by clicking them, and can also change from any measure on. It plays
+  the score with adjustable speed, looping and a metronome. The page view lays
+  out A4 pages, and the PDF breaks its lines and pages in the same places. With
+  the switch off the editor page is the text editor and preview, as before.
+- **Triplets, slurs, dynamics, hairpins and articulations are read from the
+  staff score** into the jianpu text and PDF. They were dropped before.
+- **Meter, key and tempo changes inside a score** appear where they happen. The
+  first tempo found used to be taken as the opening tempo wherever it stood.
+- **First and second endings are drawn in the jianpu PDF.** The repeat signs
+  printed before, but not the brackets saying which bar to take.
+- **The text editor colours its syntax and checks measure lengths** while you
+  type, and exports MIDI from the current text.
+- **A wizard for a blank score**: key, meter, pickup, tempo, measures, parts.
+
+### Changed
+- When LilyPond cannot engrave a score, conversion prints the score as the
+  graphical editor lays it out, instead of going straight to the plain fallback
+  PDF. This uses the installed Microsoft Edge.
+
+### Fixed
+- **Lyrics never reached the jianpu PDF.** They were in the text, but a cleanup
+  step dropped them before engraving. They now print, and a held note no longer
+  uses up a second syllable.
+- A dynamic that OMR read as a lyric (`mf`, `pp`) is a dynamic again.
+- "Re-render" on the preview page lost repeats and merged staves.
+- A closing repeat on the last measure was overwritten by the final barline.
+- HOMR scores with grace notes keep them in the archived MusicXML; a grace note or
+  a stray slur ending is no longer taken as evidence of a tie.
+- HOMR scores whose two hands move independently keep their note timing.
+- Long titles ran off the page, and a composer without a title was not printed.
+
 ### Security
 - **Bundled CA certificates updated (certifi 2026.7.22 → 2026.10.19).** After
   the private keys of eight eMudhra (emSign) intermediate CAs were found to be

@@ -316,6 +316,7 @@ document.addEventListener('keydown', (e) => {
   if ((e.key === 'Enter' || e.key === ' ') && inControl && target.closest('button, a[href]')) return;
 
   const action = matchShortcut(e, ed.inputMode ? 'input' : 'select');
+  if (!ed.graphical && action !== 'save') return;   // 其余的键都是给谱面的
   // 返回 false 表示这个键此刻无事可做（多半是没有选中音符），交回给浏览器。
   // Ctrl 组合键不论做没做成都要拦下：WebView2 里 Ctrl+= / Ctrl+- 默认缩放**整个页面**。
   if (action && (ED_ACTIONS[action](e) !== false || e.ctrlKey || e.metaKey)) e.preventDefault();
